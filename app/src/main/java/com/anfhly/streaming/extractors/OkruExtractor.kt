@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 class OkruExtractor : Extractor() {
 
@@ -157,7 +158,12 @@ class OkruExtractor : Extractor() {
         return withContext(Dispatchers.IO) {
             try {
                 Log.d("OkruExtractor", "Trying API for videoId=$videoId")
-                val client = OkHttpClient.Builder().followRedirects(true).build()
+                val client = OkHttpClient.Builder()
+                    .followRedirects(true)
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
+                    .build()
                 val body = okhttp3.FormBody.Builder()
                     .add("mid", videoId)
                     .build()
@@ -201,6 +207,16 @@ class OkruExtractor : Extractor() {
                     e.message?.startsWith("El canal") == true ||
                     e.message?.startsWith("Error de Ok.ru") == true) throw e
                 Log.w("OkruExtractor", "API fetch failed: ${e.message}")
+                // Si es un error de conexión, lanzar excepción más descriptiva
+                if (e is java.net.SocketTimeoutException) {
+                    throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado. Intenta de nuevo.")
+                }
+                if (e is java.net.UnknownHostException) {
+                    throw Exception("Error de conexión con el servidor de Ok.ru: no se puede resolver el nombre del servidor. Verifica tu conexión a internet.")
+                }
+                if (e is java.net.ConnectException) {
+                    throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible.")
+                }
                 null
             }
         }
@@ -211,9 +227,10 @@ class OkruExtractor : Extractor() {
      * del atributo data-options del elemento de video.
      */
     private suspend fun fetchMetadataHtml(link: String): JSONObject {
-        val desktopLink = link.replace("m.ok.ru", "ok.ru")
-        val document = service.get(desktopLink)
-        val html = document.html()
+        try {
+            val desktopLink = link.replace("m.ok.ru", "ok.ru")
+            val document = service.get(desktopLink)
+            val html = document.html()
 
         if (html.contains("vp_video_stub_txt") || html.contains("copyrightsRestricted")) {
             throw Exception("El video de Ok.ru está bloqueado por derechos de autor")
@@ -256,6 +273,19 @@ class OkruExtractor : Extractor() {
                 JSONObject(unescaped.substring(startIndex))
             }
         }
+        } catch (e: Exception) {
+            // Manejar errores de conexión específicos
+            if (e is java.net.SocketTimeoutException) {
+                throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado. Intenta de nuevo.")
+            }
+            if (e is java.net.UnknownHostException) {
+                throw Exception("Error de conexión con el servidor de Ok.ru: no se puede resolver el nombre del servidor. Verifica tu conexión a internet.")
+            }
+            if (e is java.net.ConnectException) {
+                throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible.")
+            }
+            throw e
+        }
     }
 
     /**
@@ -281,7 +311,12 @@ class OkruExtractor : Extractor() {
         uniqueVideos: MutableList<Pair<String, String>>
     ) = withContext(Dispatchers.IO) {
         try {
-            val client = OkHttpClient.Builder().followRedirects(true).build()
+            val client = OkHttpClient.Builder()
+                .followRedirects(true)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
             val request = okhttp3.Request.Builder()
                 .url(manifestUrl)
                 .header("User-Agent", userAgent)
@@ -322,6 +357,7 @@ class OkruExtractor : Extractor() {
             }
         } catch (e: Exception) {
             Log.e("OkruExtractor", "Error parsing HLS manifest: ${e.message}")
+            // No lanzar excepción, es solo un warning - continuar con las calidades MP4
         }
     }
 
@@ -443,6 +479,9 @@ class OkruExtractor : Extractor() {
             fun build(baseUrl: String): Service {
                 val client = OkHttpClient.Builder()
                     .followRedirects(true)
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .writeTimeout(30, TimeUnit.SECONDS)
                     .addInterceptor { chain ->
                         chain.proceed(
                             chain.request().newBuilder()
