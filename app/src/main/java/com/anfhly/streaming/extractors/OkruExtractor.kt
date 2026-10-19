@@ -97,22 +97,21 @@ class OkruExtractor : Extractor() {
         Log.d("OkruExtractor", "Qualities: ${sortedVideos.map { it.first }}")
 
         // Seleccionar calidad por defecto
-        // Priorizar 720p para evitar lag/congelamiento por decodificación de hardware
-        // 1080p/4K puede causar lag en dispositivos con hardware limitado
-        val default = sortedVideos.find { it.first == "Auto" }
+        // Priorizar 720p MP4 directo para balance entre calidad y rendimiento
+        // El codec selector optimizado de hardware manejará la decodificación eficientemente
+        val default = sortedVideos.find { it.first == "720p" && !it.second.contains(".m3u8", ignoreCase = true) }
+            ?: sortedVideos.find { it.first == "480p" && !it.second.contains(".m3u8", ignoreCase = true) }
+            ?: sortedVideos.find { it.first == "Auto" }
             ?: sortedVideos.find { it.first == "720p" }
             ?: sortedVideos.find { it.first == "480p" }
+            ?: sortedVideos.find { it.first == "360p" }
             ?: sortedVideos.find { it.first == "1080p" }
             ?: sortedVideos.first()
 
-        // Si hay HLS nativo, no devolvemos calidades manuales (ExoPlayer usa su propio track selector)
-        val hasNativeHls = sortedVideos.any { it.first == "Auto" }
-        val qualities = if (hasNativeHls) {
-            emptyList()
-        } else {
-            sortedVideos.map { (label, url) ->
-                Video.Quality(label = label, url = url, selected = label == default.first)
-            }
+        // SIEMPRE devolver calidades manuales para Ok.ru
+        // Esto permite al usuario seleccionar cualquier calidad
+        val qualities = sortedVideos.map { (label, url) ->
+            Video.Quality(label = label, url = url, selected = label == default.first)
         }
 
         // Extraer subtítulos
@@ -140,7 +139,7 @@ class OkruExtractor : Extractor() {
                 "Origin"     to "https://ok.ru"
             ),
             type = mimeType,
-            extraBuffering = true, // Activar buffering extra para OK.ru (HLS y MP4) para evitar congelamientos
+            extraBuffering = false, // Desactivar buffering extra para OK.ru - causaba lentitud excesiva
             qualities = qualities
         )
     }

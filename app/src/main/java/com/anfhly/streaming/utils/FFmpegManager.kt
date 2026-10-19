@@ -47,7 +47,7 @@ class FFmpegManager(private val context: Context) {
         // Patrones específicos para formatos que funcionan en emulador pero no en hardware real
         private val EMULATOR_ONLY_PATTERN = Pattern.compile("avc1\\.64[0-9A-F]{2}") // Level 6.4+ (emulator only)
         private val HIGH_LEVEL_PATTERN = Pattern.compile("avc1\\.[6-9][0-9A-F][0-9A-F]") // Level 6.0+ (problematic)
-        private val OKRU_SPECIFIC_PATTERN = Pattern.compile("avc1\\.64001F") // Ok.ru specific problematic format bitrate
+        // OKRU_SPECIFIC_PATTERN removido - OK.ru ya no requiere conversiones de codec
         
         fun initialize() {
             Log.d(TAG, "FFmpegManager initialized")
@@ -117,6 +117,17 @@ class FFmpegManager(private val context: Context) {
             try {
                 Log.d(TAG, "Analyzing codec issues for: $videoUrl")
                 
+                // OK.ru: NO aplicar conversiones de codec para evitar frame por frame y pérdida de colores
+                // Los codecs de OK.ru funcionan bien con hardware decoding
+                if (videoUrl.contains("ok.ru", ignoreCase = true)) {
+                    Log.d(TAG, "OK.ru detected - skipping codec conversions to preserve quality and performance")
+                    return@withContext CodecFixResult(
+                        needsFix = false,
+                        fixedUrl = videoUrl,
+                        issues = emptyList()
+                    )
+                }
+                
                 // Extraer información del video
                 val info = extractVideoInfo(videoUrl)
                 if (info == null) {
@@ -159,7 +170,6 @@ class FFmpegManager(private val context: Context) {
                     // Detectar formatos que típicamente funcionan en emulador pero fallan en hardware real
                     if (EMULATOR_ONLY_PATTERN.matcher(codecString).find() ||
                         HIGH_LEVEL_PATTERN.matcher(codecString).find() ||
-                        codecString.contains("avc1.64001F") ||
                         (codecString.startsWith("avc1.6") && info.width >= 1280)) {
                         
                         Log.w(TAG, "Real device detected with emulator-friendly format: $codecString")
@@ -197,12 +207,11 @@ class FFmpegManager(private val context: Context) {
                     if (info.videoCodec.contains("avc", ignoreCase = true)) {
                         val codecString = info.videoCodec.lowercase()
                         
-                        // PRIORIDAD 1: Detectar formatos críticos como avc1.6E0028 y avc1.64001F
+                        // PRIORIDAD 1: Detectar formatos críticos como avc1.6E0028
                         if (CRITICAL_AVC_PATTERN.matcher(codecString).find() ||
                             codecString.contains("avc1.6e0028") ||
                             EXTREME_BIT_DEPTH_PATTERN.matcher(codecString).find() ||
                             EMULATOR_ONLY_PATTERN.matcher(codecString).find() ||
-                            OKRU_SPECIFIC_PATTERN.matcher(codecString).find() ||
                             HIGH_LEVEL_PATTERN.matcher(codecString).find()) {
                             Log.w(TAG, "CRITICAL: Detected format that works in emulator but not real hardware: $codecString")
                             issues.add("Emulator-only format detected - applying hardware-compatible conversion")
@@ -396,7 +405,6 @@ class FFmpegManager(private val context: Context) {
     
     /**
      * Agrega parámetros para formatos que funcionan en emulador pero no en hardware real
-     * Específico para casos como avc1.64001F de Ok.ru
      */
     private fun addHardwareCompatibleVideoParams(url: String): String {
         return if (url.contains("?")) {

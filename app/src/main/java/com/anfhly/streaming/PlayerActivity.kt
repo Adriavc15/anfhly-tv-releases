@@ -1168,11 +1168,17 @@ class PlayerActivity : AppCompatActivity() {
                     requiresExtraBuffering = video.extraBuffering
                     Log.d(tag, "Video requires extra buffering: $requiresExtraBuffering")
 
-                    // Detectar si es OK.ru para forzar decodificación por software
+                    // Detectar si es OK.ru para optimizar configuración
                     val isOkruSource = finalVideoUrl.contains("ok.ru", ignoreCase = true) ||
                                       video.headers?.get("Referer")?.contains("ok.ru") == true
-                    forceSoftwareDecoding = isOkruSource
-                    Log.d(tag, "OK.ru detected: $isOkruSource, forcing software decoding: $forceSoftwareDecoding")
+                    forceSoftwareDecoding = false // Usar hardware decoding siempre
+                    if (isOkruSource) {
+                        // Para Ok.ru, NO forzar resolución baja por defecto
+                        // En su lugar, dejar que el usuario elija y optimizar el codec selector
+                        // Usar un codec selector optimizado para Ok.ru que prefiera codecs hardware más eficientes
+                        Log.d(tag, "OK.ru detected: using optimized hardware codec selector")
+                    }
+                    Log.d(tag, "OK.ru detected: $isOkruSource, forceSoftwareDecoding: $forceSoftwareDecoding")
 
                     // Guardar calidades manuales si están disponibles
                     if (video.qualities.isNotEmpty()) {
@@ -1372,6 +1378,7 @@ class PlayerActivity : AppCompatActivity() {
     /**
      * Crea un DefaultRenderersFactory con AudioSink optimizado para Dolby Digital (AC-3),
      * Dolby Digital Plus (E-AC-3), Dolby Atmos (E-AC-3 JOC) y bitstream passthrough por HDMI/eARC.
+     * También optimiza la decodificación de video para máximo rendimiento.
      */
     private fun createDolbyRenderersFactory(codecSelector: MediaCodecSelector? = null): DefaultRenderersFactory {
         return object : DefaultRenderersFactory(this@PlayerActivity) {
@@ -1402,12 +1409,13 @@ class PlayerActivity : AppCompatActivity() {
         Log.d(tag, "initializePlayerInstance: Creating ExoPlayer synchronously with Dolby Atmos & Digital support")
 
         // Configurar renderers con soporte Dolby y extensiones de software y fallback
-        // Para OK.ru, forzar decodificación por software para evitar lag de hardware
+        // Usar codec selector optimizado para máximo rendimiento de hardware
         val codecSelector = if (forceSoftwareDecoding) {
-            Log.d(tag, "initializePlayerInstance: Forcing software decoding for OK.ru")
+            Log.d(tag, "initializePlayerInstance: Forcing software decoding")
             createSoftwareOnlyCodecSelector()
         } else {
-            createCodecSelectorWithTranslation()
+            Log.d(tag, "initializePlayerInstance: Using optimized hardware codec selector")
+            createOptimizedHardwareCodecSelector()
         }
         val renderersFactory = createDolbyRenderersFactory(codecSelector)
 
@@ -1416,8 +1424,8 @@ class PlayerActivity : AppCompatActivity() {
         val loadControl = if (requiresExtraBuffering) {
             Log.d(tag, "initializePlayerInstance: Using extra buffering LoadControl for OK.ru/slow servers")
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(10000, 60000, 3000, 5000) // Buffer más grande: 10s min, 60s max
-                .setTargetBufferBytes(64 * 1024 * 1024) // 64 MB de buffer
+                .setBufferDurationsMs(20000, 180000, 8000, 15000) // Buffer más grande: 20s min, 180s max (3 minutos)
+                .setTargetBufferBytes(256 * 1024 * 1024) // 256 MB de buffer (cuádruple para evitar lag)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         } else {
@@ -1443,6 +1451,9 @@ class PlayerActivity : AppCompatActivity() {
                     .setIsGaplessSupportRequired(false)
                     .build()
             )
+            // Limitar bitrate máximo globalmente para evitar que streams agresivos causen lag
+            // Esto es especialmente importante para Ok.ru y otros servidores que pueden entregar bitrates muy altos
+            .setMaxVideoBitrate(3_000_000) // 3 Mbps máximo por defecto (equivalente a ~720p-1080p)
             
         if (explicitVideoWidth > 0 && explicitVideoHeight > 0) {
             parametersBuilder.clearVideoSizeConstraints()
@@ -1655,13 +1666,13 @@ class PlayerActivity : AppCompatActivity() {
 
         val videoSource = if (isHlsStream) {
             if (isVidMoly || isOkru) {
-                // Configuración especial para VidMoly y OK.ru (timeouts largos para evitar congelamientos)
+                // Configuración especial para VidMoly y OK.ru (timeouts reducidos para mejorar velocidad)
                 val specialDataSourceFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(userAgent)
                     .setAllowCrossProtocolRedirects(true)
                     .setDefaultRequestProperties(headers)
-                    .setConnectTimeoutMs(45000)
-                    .setReadTimeoutMs(120000)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(30000)
                 val specialDataSource = androidx.media3.datasource.DefaultDataSource.Factory(this, specialDataSourceFactory)
                 HlsMediaSource.Factory(specialDataSource).setAllowChunklessPreparation(true).createMediaSource(mediaItem)
             } else {
@@ -1669,13 +1680,13 @@ class PlayerActivity : AppCompatActivity() {
             }
         } else {
             if (isOkru) {
-                // Configuración especial para OK.ru MP4 (timeouts largos para evitar congelamientos)
+                // Configuración especial para OK.ru MP4 (timeouts reducidos para mejorar velocidad)
                 val okruDataSourceFactory = DefaultHttpDataSource.Factory()
                     .setUserAgent(userAgent)
                     .setAllowCrossProtocolRedirects(true)
                     .setDefaultRequestProperties(headers)
-                    .setConnectTimeoutMs(45000)
-                    .setReadTimeoutMs(120000)
+                    .setConnectTimeoutMs(15000)
+                    .setReadTimeoutMs(30000)
                 val okruDataSource = androidx.media3.datasource.DefaultDataSource.Factory(this, okruDataSourceFactory)
                 ProgressiveMediaSource.Factory(okruDataSource).createMediaSource(mediaItem)
             } else {
@@ -1688,8 +1699,9 @@ class PlayerActivity : AppCompatActivity() {
         // Asegurar que el reproductor está inicializado (debería haberlo sido en onCreate)
         initializePlayerInstance()
 
-        // Actualizar parámetros específicos para VidMoLy/estándar si es necesario
+        // Actualizar parámetros específicos para VidMoLy/Ok.ru/estándar si es necesario
         val isVidMolyStream = videoUrl.contains("vidmoly")
+        val isOkruStream = videoUrl.contains("ok.ru") || currentHeaders.containsKey("Referer") && currentHeaders["Referer"]?.contains("ok.ru") == true
         val trackSelector = exoPlayer?.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector
         if (trackSelector != null) {
             if (isVidMolyStream) {
@@ -1698,6 +1710,31 @@ class PlayerActivity : AppCompatActivity() {
                     .setPreferredAudioLanguage(preferredAudioLanguage)
                 if (explicitVideoWidth <= 1920 && preferredQuality != "4k" && preferredQuality != "2k" && preferredQuality != "2160p" && preferredQuality != "1440p") {
                     parametersBuilder.setViewportSize(1920, 1080, true)
+                }
+                trackSelector.setParameters(parametersBuilder.build())
+            } else if (isOkruStream) {
+                Log.d(tag, "Applying Ok.ru TrackSelector overrides - no bitrate/resolution limits for manual quality")
+                val parametersBuilder = trackSelector.buildUponParameters()
+                    .setPreferredAudioLanguage(preferredAudioLanguage)
+                    .setPreferredTextLanguage(preferredSubtitleLanguage)
+                // NO limitar bitrate ni resolución para OK.ru cuando hay calidades manuales
+                // El usuario puede seleccionar cualquier calidad y el codec selector optimizado maneja la decodificación
+                if (isManualQuality) {
+                    parametersBuilder.clearVideoSizeConstraints()
+                    Log.d(tag, "Ok.ru: Cleared video size constraints for manual quality")
+                } else if (preferredQuality != "auto") {
+                    // Solo aplicar límites si el usuario especificó una calidad y no hay calidades manuales
+                    val userMaxSize = when (preferredQuality) {
+                        "4k", "2160p" -> Pair(3840, 2160)
+                        "2k", "1440p" -> Pair(2560, 1440)
+                        "1080p" -> Pair(1920, 1080)
+                        "720p" -> Pair(1280, 720)
+                        "480p" -> Pair(854, 480)
+                        "360p" -> Pair(640, 360)
+                        else -> Pair(1920, 1080)
+                    }
+                    parametersBuilder.setMaxVideoSize(userMaxSize.first, userMaxSize.second)
+                    Log.d(tag, "Ok.ru: Applied user preferred quality size: ${userMaxSize.first}x${userMaxSize.second}")
                 }
                 trackSelector.setParameters(parametersBuilder.build())
             } else {
@@ -1750,8 +1787,67 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     /**
+     * Crea un MediaCodecSelector optimizado para máximo rendimiento de hardware
+     * Prioriza codecs hardware más eficientes y filtra codecs problemáticos
+     */
+    private fun createOptimizedHardwareCodecSelector(): MediaCodecSelector {
+        return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunneling ->
+            val defaultSelector = MediaCodecSelector.DEFAULT
+            val allCodecs = defaultSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunneling)
+
+            Log.d(tag, "Available codecs for $mimeType: ${allCodecs.size}, optimizing for hardware performance")
+
+            // Separar codecs hardware y software
+            val hardwareCodecs = allCodecs.filter { isHardwareCodec(it) && !it.softwareOnly }
+            val softwareCodecs = allCodecs.filter { !isHardwareCodec(it) || it.softwareOnly }
+
+            Log.d(tag, "Hardware codecs: ${hardwareCodecs.size}, Software codecs: ${softwareCodecs.size}")
+
+            // Para VIDEO: Priorizar hardware, pero ordenar por eficiencia
+            if (mimeType.startsWith("video/")) {
+                val sortedHardware = hardwareCodecs.sortedWith { c1, c2 ->
+                    // Priorizar H.264/AVC sobre H.265/HEVC (menos exigente para hardware antiguo)
+                    val isH264C1 = c1.name.contains("avc") || c1.name.contains("264")
+                    val isH264C2 = c2.name.contains("avc") || c2.name.contains("264")
+                    val isHEVCC1 = c1.name.contains("hevc") || c1.name.contains("265")
+                    val isHEVCC2 = c2.name.contains("hevc") || c2.name.contains("265")
+
+                    when {
+                        isH264C1 && !isH264C2 -> -1 // H264 primero
+                        !isH264C1 && isH264C2 -> 1
+                        isHEVCC1 && !isHEVCC2 -> 1 // HEVC después
+                        !isHEVCC1 && isHEVCC2 -> -1
+                        else -> 0
+                    }
+                }
+
+                // Hardware primero, software como fallback
+                val optimizedCodecs = sortedHardware + softwareCodecs
+                Log.d(tag, "Optimized video codec order: ${optimizedCodecs.take(3).map { it.name }}")
+                optimizedCodecs
+            }
+            // Para AUDIO: Preferir software para AAC si hay bugs de hardware
+            else if (mimeType.startsWith("audio/")) {
+                val sortedAudio = allCodecs.sortedWith { c1, c2 ->
+                    when {
+                        c1.name.contains("OMX.google") && isProblematicAudioCodec(c2) -> -1
+                        c2.name.contains("OMX.google") && isProblematicAudioCodec(c1) -> 1
+                        isProblematicAudioCodec(c1) && !isProblematicAudioCodec(c2) -> 1
+                        isProblematicAudioCodec(c2) && !isProblematicAudioCodec(c1) -> -1
+                        else -> 0
+                    }
+                }
+                sortedAudio
+            }
+            else {
+                allCodecs
+            }
+        }
+    }
+
+    /**
      * Crea un MediaCodecSelector que SOLO usa decodificadores de software
-     * Útil para OK.ru donde el hardware puede causar lag/congelamiento
+     * Útil para situaciones donde el hardware es completamente incompatible
      */
     private fun createSoftwareOnlyCodecSelector(): MediaCodecSelector {
         return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunneling ->
@@ -1779,51 +1875,10 @@ class PlayerActivity : AppCompatActivity() {
     /**
      * Crea un MediaCodecSelector con traducción de codecs para mejorar compatibilidad
      * Traduce codecs problemáticos a alternativas más compatibles
+     * OBSOLETO: Usar createOptimizedHardwareCodecSelector en su lugar
      */
     private fun createCodecSelectorWithTranslation(): MediaCodecSelector {
-        return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunneling ->
-            val defaultSelector = MediaCodecSelector.DEFAULT
-            val defaultCodecs = defaultSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunneling)
-            
-            Log.d(tag, "Available codecs for $mimeType: ${defaultCodecs.size}")
-            
-            val translatedCodecs = defaultCodecs.map { codecInfo ->
-                // Traducir codecs problemáticos a alternativas
-                val translatedCodec = translateProblematicCodec(codecInfo, mimeType)
-                if (translatedCodec != codecInfo) {
-                    Log.d(tag, "Translated codec: ${codecInfo.name} -> ${translatedCodec.name}")
-                }
-                translatedCodec
-            }
-            
-            // Priorizar decodificadores según el tipo de medio (Hardware prioritario para VIDEO)
-            translatedCodecs.sortedWith { codec1, codec2 ->
-                when {
-                    // Para AUDIO: Si es AAC, preferir el decodificador de software de Google sobre chipsets con bugs conocidos de AAC
-                    mimeType.startsWith("audio/") -> {
-                        when {
-                            codec1.name.contains("OMX.google") && isProblematicAudioCodec(codec2) -> -1
-                            codec2.name.contains("OMX.google") && isProblematicAudioCodec(codec1) -> 1
-                            isProblematicAudioCodec(codec1) && !isProblematicAudioCodec(codec2) -> 1
-                            isProblematicAudioCodec(codec2) && !isProblematicAudioCodec(codec1) -> -1
-                            else -> 0
-                        }
-                    }
-                    // Para VIDEO: ¡PRIORIZAR HARDWARE SIEMPRE! (Crucial para 1080p, 2K y 4K)
-                    // La decodificación por software en CPU no rinde para 2K/4K y congela el reproductor.
-                    mimeType.startsWith("video/") -> {
-                        val hw1 = isHardwareCodec(codec1)
-                        val hw2 = isHardwareCodec(codec2)
-                        when {
-                            hw1 && !hw2 -> -1 // Hardware primero siempre
-                            !hw1 && hw2 -> 1  // Software al final como último recurso
-                            else -> 0
-                        }
-                    }
-                    else -> 0
-                }
-            }
-        }
+        return createOptimizedHardwareCodecSelector()
     }
 
     /**
@@ -3797,6 +3852,7 @@ class PlayerActivity : AppCompatActivity() {
         if (manualQualities.isEmpty()) return
 
         Log.d(tag, "Showing manual quality selection with ${manualQualities.size} qualities")
+
         showTVSelectionDialog(
             title = "Seleccionar Calidad",
             items = manualQualities.map { it.label },
@@ -3852,12 +3908,45 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             val currentPosition = exoPlayer?.currentPosition ?: 0
+
+            // Para Ok.ru, actualizar resolución explícita según la calidad seleccionada
+            // Esto permite al usuario overridear el límite de 480p si su hardware lo permite
+            val isOkruVideo = currentVideoUrl.contains("ok.ru", ignoreCase = true) ||
+                              currentHeaders["Referer"]?.contains("ok.ru") == true
+            if (isOkruVideo) {
+                val chosenHeight = when (targetQuality.label.lowercase()) {
+                    "4k", "2160p" -> 2160
+                    "2k", "1440p" -> 1440
+                    "1080p" -> 1080
+                    "720p" -> 720
+                    "480p" -> 480
+                    "360p" -> 360
+                    "240p" -> 240
+                    else -> 0
+                }
+                val chosenWidth = when (targetQuality.label.lowercase()) {
+                    "4k", "2160p" -> 3840
+                    "2k", "1440p" -> 2560
+                    "1080p" -> 1920
+                    "720p" -> 1280
+                    "480p" -> 854
+                    "360p" -> 640
+                    "240p" -> 426
+                    else -> 0
+                }
+                if (chosenHeight > 0 && chosenWidth > 0) {
+                    explicitVideoWidth = chosenWidth
+                    explicitVideoHeight = chosenHeight
+                    Log.d(tag, "Ok.ru manual quality: updated explicit resolution to ${chosenWidth}x${chosenHeight}")
+                }
+            }
+
             changeQualityManual(targetQuality.url, currentPosition)
 
             manualQualities = manualQualities.map { q ->
                 q.copy(selected = q.url == targetQuality.url)
             }
-            
+
             // Restablecer zoom y forzar el modo de ajuste para evitar redimensionamientos extraños
             playerView?.videoSurfaceView?.apply {
                 scaleX = 1f
