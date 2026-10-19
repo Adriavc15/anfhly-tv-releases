@@ -34,6 +34,7 @@ abstract class Extractor {
             StreamtapeExtractor(),
             VidozaExtractor(),
             VidplayExtractor(),
+            ByseSukiorExtractor(),
             FilemoonExtractor(),
             VidplayExtractor.MyCloud(),
             VidplayExtractor.VidplayOnline(),
