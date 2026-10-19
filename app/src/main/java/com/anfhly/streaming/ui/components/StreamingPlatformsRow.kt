@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,6 +44,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.foundation.PivotOffsets
 import androidx.tv.foundation.lazy.list.TvLazyRow
 import androidx.tv.foundation.lazy.list.itemsIndexed
 import androidx.tv.material3.Border
@@ -130,6 +133,7 @@ fun StreamingPlatformsRow(
     TvLazyRow(
         contentPadding = PaddingValues(horizontal = 36.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(26.dp),
+        pivotOffsets = androidx.tv.foundation.PivotOffsets(0.1f, 0.1f),
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { focusState ->
@@ -173,9 +177,15 @@ private fun PlatformButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
+    val alpha by animateFloatAsState(
+        targetValue = if (isFocused) 1.0f else 0.70f,
+        animationSpec = tween(150),
+        label = "platformAlpha"
+    )
+
     Surface(
         onClick = onClick,
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.15f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             focusedContainerColor = Color.Transparent
@@ -197,7 +207,7 @@ private fun PlatformButton(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = if (isFocused) 1.0f else 0.70f
+                        this.alpha = alpha
                     }
             )
         }
