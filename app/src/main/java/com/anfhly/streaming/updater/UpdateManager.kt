@@ -1,14 +1,18 @@
 package com.anfhly.streaming.updater
 
-import android.app.AlertDialog
-import android.app.ProgressDialog
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -197,25 +201,16 @@ class UpdateManager(private val context: Context) {
     }
 
     /**
-     * Descarga el APK con indicador de progreso y lanza el instalador.
+     * Descarga el APK (el progreso se reporta vía callbacks) y lanza el instalador.
      */
     fun downloadAndInstall(
         updateInfo: UpdateInfo,
         scope: CoroutineScope,
         onProgress: ((Int) -> Unit)? = null,
-        onError: ((String) -> Unit)? = null
+        onError: ((String) -> Unit)? = null,
+        onComplete: (() -> Unit)? = null
     ) {
         Log.d(TAG, "Iniciando descarga de actualización desde: ${updateInfo.apkUrl}")
-
-        val progressDialog = ProgressDialog(context).apply {
-            setTitle("Descargando actualización")
-            setMessage("Descargando Anfhly TV v${updateInfo.versionName}...")
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
-            isIndeterminate = false
-            max = 100
-            setCancelable(false)
-            show()
-        }
 
         scope.launch(Dispatchers.IO) {
             try {
@@ -263,7 +258,6 @@ class UpdateManager(private val context: Context) {
                                 if (contentLength > 0) {
                                     val percent = ((totalBytesRead * 100) / contentLength).toInt()
                                     withContext(Dispatchers.Main) {
-                                        progressDialog.progress = percent
                                         onProgress?.invoke(percent)
                                     }
                                 }
@@ -273,23 +267,17 @@ class UpdateManager(private val context: Context) {
                     }
 
                     withContext(Dispatchers.Main) {
-                        progressDialog.dismiss()
                         if (updateInfo.buildDate.isNotEmpty()) {
                             markUpdateInstalled(updateInfo.buildDate)
                         }
+                        onComplete?.invoke()
                         installApk(destinationFile)
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error descargando APK: ${e.message}", e)
                 withContext(Dispatchers.Main) {
-                    progressDialog.dismiss()
                     onError?.invoke(e.message ?: "Error desconocido")
-                    Toast.makeText(
-                        context,
-                        "Error al descargar la actualización: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
         }
@@ -330,20 +318,59 @@ class UpdateManager(private val context: Context) {
     }
 
     /**
-     * Muestra diálogo amigable para Android TV informando la nueva versión.
+     * Muestra el diálogo moderno (Compose) informando la nueva versión e
+     * integrando la descarga con barra de progreso. Pensado para Android TV
+     * y navegación con mando.
      */
     fun showUpdateDialog(
         updateInfo: UpdateInfo,
-        onUpdate: () -> Unit,
-        onCancel: () -> Unit = {}
+        scope: CoroutineScope
     ) {
-        AlertDialog.Builder(context)
-            .setTitle("Nueva actualización disponible (v${updateInfo.versionName})")
-            .setMessage("${updateInfo.changelog}\n\n¿Deseas descargar e instalar la actualización ahora?")
-            .setPositiveButton("Actualizar ahora") { _, _ -> onUpdate() }
-            .setNegativeButton("Más tarde") { _, _ -> onCancel() }
-            .setCancelable(true)
-            .show()
+        val activity = context as? Activity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            Log.w(TAG, "El contexto no es una Activity; no se puede mostrar el diálogo de actualización")
+            return
+        }
+
+        val downloadProgress = mutableStateOf<Int?>(null)
+        val downloadError = mutableStateOf<String?>(null)
+        var hostView: View? = null
+
+        val dismiss: () -> Unit = {
+            hostView?.let { v -> (v.parent as? ViewGroup)?.removeView(v) }
+        }
+
+        val view = object : AbstractComposeView(activity) {
+            @Composable
+            override fun Content() {
+                UpdateDialog(
+                    updateInfo = updateInfo,
+                    downloadProgress = downloadProgress.value,
+                    downloadError = downloadError.value,
+                    onUpdating = {
+                        downloadError.value = null
+                        downloadProgress.value = 0
+                        downloadAndInstall(
+                            updateInfo = updateInfo,
+                            scope = scope,
+                            onProgress = { percent -> downloadProgress.value = percent },
+                            onError = { message ->
+                                downloadProgress.value = null
+                                downloadError.value = message
+                            },
+                            onComplete = dismiss
+                        )
+                    },
+                    onDismiss = dismiss
+                )
+            }
+        }
+        hostView = view
+        activity.addContentView(
+            view,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        Log.d(TAG, "Diálogo de actualización moderno mostrado (v${updateInfo.versionName})")
     }
 
     fun markUpdateInstalled(buildDate: String) {

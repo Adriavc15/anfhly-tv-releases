@@ -123,9 +123,7 @@ class MainActivity : ComponentActivity() {
                 if (updateInfo != null) {
                     updateManager.showUpdateDialog(
                         updateInfo = updateInfo,
-                        onUpdate = {
-                            updateManager.downloadAndInstall(updateInfo, lifecycleScope)
-                        }
+                        scope = lifecycleScope
                     )
                 }
             } catch (e: Exception) {

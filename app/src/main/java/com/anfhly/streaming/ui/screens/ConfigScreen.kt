@@ -311,9 +311,7 @@ fun ConfigScreen(
                                 if (updateInfo != null) {
                                     updateManager.showUpdateDialog(
                                         updateInfo = updateInfo,
-                                        onUpdate = {
-                                            updateManager.downloadAndInstall(updateInfo, coroutineScope)
-                                        }
+                                        scope = coroutineScope
                                     )
                                 } else {
                                     Toast.makeText(context, "Ya tienes la última versión instalada (v$currentVersionName)", Toast.LENGTH_SHORT).show()
