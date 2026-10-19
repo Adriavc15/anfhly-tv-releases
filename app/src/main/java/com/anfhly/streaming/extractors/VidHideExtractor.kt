@@ -328,8 +328,20 @@ class VidHideExtractor: Extractor() {
 
         companion object {
             fun build(baseUrl: String): Service {
+                // Los dominios VidHide (morencius, dhtpre, etc.) son lentos en responder
+                // (pueden tardar ~20s). El timeout por defecto de OkHttp es de 10s, lo que
+                // provoca SocketTimeoutException y el video no carga.
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                    .writeTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .build()
+
                 val retrofit = Retrofit.Builder()
                     .baseUrl(baseUrl)
+                    .client(client)
                     .addConverterFactory(JsoupConverterFactory.create())
                     .build()
                 return retrofit.create(Service::class.java)
