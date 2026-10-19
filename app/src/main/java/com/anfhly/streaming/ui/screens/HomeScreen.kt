@@ -2654,17 +2654,47 @@ fun HomeScreen(
                     val firstCardsListIndex =
                         (if (showHero) 1 else 0) + (if (showStreamingPlatforms) 1 else 0) + (if (continueWatching.isNotEmpty()) 1 else 0)
 
+                    // Enfoca un elemento del TvLazyColumn SIN el doble scroll que
+                    // provocaba el "rebote" al mover el foco hacia las cards o el hero:
+                    // antes se hacía animateScrollToItem (alineaba el item arriba) +
+                    // delay(100) y después el pivot del TvLazyColumn (BringIntoView,
+                    // tween de 125ms) volvía a desplazar hasta su posición (60%/90%):
+                    // dos animaciones en direcciones opuestas -> rebote y lentitud.
+                    // Ahora: si el destino ya está compuesto, requestFocus deja que el
+                    // pivot haga un único desplazamiento. Si no está compuesto, se
+                    // anima directamente hasta la posición del pivot y luego se enfoca.
+                    val homeDensity = androidx.compose.ui.platform.LocalDensity.current
+                    suspend fun focusListItem(index: Int, requester: FocusRequester): Boolean {
+                        try {
+                            requester.requestFocus()
+                            return true
+                        } catch (_: Exception) {
+                            // No compuesto aún: hacer scroll hasta él
+                        }
+                        val viewportHeight = listState.layoutInfo.viewportSize.height
+                        val pivot = if (headerHasFocus || heroHasFocus) 0.9f else 0.6f
+                        val topPadPx = with(homeDensity) {
+                            (if (isNetflixStyle) 90.dp else if (showHero) 0.dp else 90.dp).toPx()
+                        }
+                        val scrollOffset =
+                            if (viewportHeight > 0) (topPadPx - pivot * viewportHeight).toInt() else 0
+                        try {
+                            listState.animateScrollToItem(index, scrollOffset)
+                        } catch (_: Exception) {}
+                        withFrameNanos { }
+                        return try {
+                            requester.requestFocus()
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+
                     val focusStreamingPlatforms = {
                         heroHasFocus = false
                         headerHasFocus = false
                         scope.launch {
-                            try {
-                                listState.animateScrollToItem(streamingListIndex)
-                            } catch (_: Exception) {}
-                            delay(100)
-                            try {
-                                streamingFocusRequester.requestFocus()
-                            } catch (_: Exception) {}
+                            focusListItem(streamingListIndex, streamingFocusRequester)
                         }
                     }
 
@@ -2673,13 +2703,7 @@ fun HomeScreen(
                         headerHasFocus = false
                         focusedRowIndex = 0
                         scope.launch {
-                            try {
-                                listState.animateScrollToItem(firstCardsListIndex)
-                            } catch (_: Exception) {}
-                            delay(100)
-                            try {
-                                firstCardFocusRequester.requestFocus()
-                            } catch (_: Exception) {}
+                            focusListItem(firstCardsListIndex, firstCardFocusRequester)
                         }
                     }
 
@@ -2688,14 +2712,8 @@ fun HomeScreen(
                         headerHasFocus = false
                         focusedRowIndex = 0
                         scope.launch {
-                            try {
-                                val continueWatchingIndex = (if (showHero) 1 else 0) + (if (showStreamingPlatforms) 1 else 0)
-                                listState.animateScrollToItem(continueWatchingIndex)
-                            } catch (_: Exception) {}
-                            delay(100)
-                            try {
-                                firstCardFocusRequester.requestFocus()
-                            } catch (_: Exception) {}
+                            val continueWatchingIndex = (if (showHero) 1 else 0) + (if (showStreamingPlatforms) 1 else 0)
+                            focusListItem(continueWatchingIndex, firstCardFocusRequester)
                         }
                     }
 
@@ -2707,24 +2725,13 @@ fun HomeScreen(
                         } else if (showHero) {
                             heroHasFocus = true
                             scope.launch {
-                                try {
-                                    listState.animateScrollToItem(0)
-                                } catch (_: Exception) {}
-                                delay(100)
-                                try {
-                                    heroFocusRequester.requestFocus()
-                                } catch (_: Exception) {}
+                                focusListItem(0, heroFocusRequester)
                             }
                         } else {
                             headerHasFocus = true
                             scope.launch {
-                                try {
-                                    listState.animateScrollToItem(0)
-                                } catch (_: Exception) {}
-                                delay(100)
-                                try {
-                                    headerFocusRequester.requestFocus()
-                                } catch (_: Exception) {}
+                                try { listState.scrollToItem(0) } catch (_: Exception) {}
+                                try { headerFocusRequester.requestFocus() } catch (_: Exception) {}
                             }
                         }
                     }
@@ -3049,11 +3056,7 @@ fun HomeScreen(
                                             heroHasFocus = true
                                             headerHasFocus = false
                                             scope.launch {
-                                                try {
-                                                    listState.animateScrollToItem(0)
-                                                    delay(100)
-                                                    heroFocusRequester.requestFocus()
-                                                } catch (_: Exception) {
+                                                if (!focusListItem(0, heroFocusRequester)) {
                                                     try {
                                                         headerFocusRequester.requestFocus()
                                                     } catch (_: Exception) {
@@ -3111,13 +3114,7 @@ fun HomeScreen(
                                                 } else if (showHero) {
                                                     heroHasFocus = true
                                                     scope.launch {
-                                                        try {
-                                                            listState.animateScrollToItem(0)
-                                                        } catch (_: Exception) {}
-                                                        delay(100)
-                                                        try {
-                                                            heroFocusRequester.requestFocus()
-                                                        } catch (_: Exception) {}
+                                                        focusListItem(0, heroFocusRequester)
                                                     }
                                                 } else {
                                                     headerHasFocus = true
