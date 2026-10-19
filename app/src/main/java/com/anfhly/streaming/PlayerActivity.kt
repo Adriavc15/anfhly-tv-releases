@@ -1223,6 +1223,9 @@ class PlayerActivity : AppCompatActivity() {
                             
                             if (matchingQuality != null) {
                                 selectedUrl = matchingQuality.url
+                                // La calidad elegida puede ser de otro tipo que la por
+                                // defecto (en Ok.ru: MP4 progresivo vs playlist HLS)
+                                matchingQuality.mimeType?.let { currentVideoMimeType = it }
                                 // Marcar como seleccionada
                                 manualQualities = manualQualities.map { 
                                     it.copy(selected = it.url == selectedUrl) 
@@ -3940,6 +3943,10 @@ class PlayerActivity : AppCompatActivity() {
                     Log.d(tag, "Ok.ru manual quality: updated explicit resolution to ${chosenWidth}x${chosenHeight}")
                 }
             }
+
+            // Actualizar el MIME real de la calidad elegida (en Ok.ru una calidad
+            // puede ser MP4 progresivo y otra una playlist HLS)
+            targetQuality.mimeType?.let { currentVideoMimeType = it }
 
             changeQualityManual(targetQuality.url, currentPosition)
 

@@ -339,7 +339,10 @@ data class Video(
     data class Quality(
         val label: String,
         val url: String,
-        val selected: Boolean = false
+        val selected: Boolean = false,
+        // Tipo MIME real de esta URL (ej. en Ok.ru una calidad puede ser MP4
+        // progresivo o una playlist HLS, y el reproductor debe tratarlas distinto)
+        val mimeType: String? = null
     ) : JavaSerializable
 
     data class AudioTrack(

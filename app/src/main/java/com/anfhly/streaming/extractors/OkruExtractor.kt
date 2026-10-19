@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.pow
 
 class OkruExtractor : Extractor() {
 
@@ -25,6 +27,51 @@ class OkruExtractor : Extractor() {
     // User-Agent compartido para todas las peticiones
     private val userAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+    companion object {
+        // Interceptor de reintentos con backoff exponencial
+        val retryInterceptor = okhttp3.Interceptor { chain ->
+            val request = chain.request()
+            val retryCount = AtomicInteger(0)
+            val maxRetries = 3
+
+            var lastException: Exception? = null
+            while (retryCount.get() < maxRetries) {
+                try {
+                    val response = chain.proceed(request)
+                    if (response.isSuccessful) {
+                        return@Interceptor response
+                    }
+                    response.close()
+                    // Si el error es 5xx o 429 (too many requests), reintentar
+                    if (response.code in 500..599 || response.code == 429) {
+                        val waitTime = (2.0.pow(retryCount.get().toDouble()) * 1000).toLong()
+                        Log.w("OkruExtractor", "Request failed with ${response.code}, retrying in ${waitTime}ms (attempt ${retryCount.get() + 1}/$maxRetries)")
+                        Thread.sleep(waitTime)
+                        retryCount.incrementAndGet()
+                        lastException = Exception("HTTP ${response.code}")
+                        continue
+                    }
+                    return@Interceptor response
+                } catch (e: Exception) {
+                    lastException = e
+                    val shouldRetry = e is java.net.SocketTimeoutException ||
+                                     e is java.net.ConnectException ||
+                                     e is java.net.UnknownHostException
+
+                    if (shouldRetry && retryCount.get() < maxRetries - 1) {
+                        val waitTime = (2.0.pow(retryCount.get().toDouble()) * 1000).toLong()
+                        Log.w("OkruExtractor", "Connection error: ${e.message}, retrying in ${waitTime}ms (attempt ${retryCount.get() + 1}/$maxRetries)")
+                        Thread.sleep(waitTime)
+                        retryCount.incrementAndGet()
+                    } else {
+                        throw e
+                    }
+                }
+            }
+            throw lastException ?: Exception("Max retries exceeded")
+        }
+    }
 
     override suspend fun extract(link: String): Video {
         val startTime = System.currentTimeMillis()
@@ -54,23 +101,18 @@ class OkruExtractor : Extractor() {
         // ── Extraer HLS y calidades MP4 del JSON ─────────────────────────────────
         val uniqueVideos = mutableListOf<Pair<String, String>>() // (label, url)
 
+        // URLs de calidades que provienen del manifiesto HLS (son playlists HLS,
+        // no archivos MP4 progresivos aunque no contengan ".m3u8" en la URL)
+        val hlsQualityUrls = mutableSetOf<String>()
+
         // Buscar manifiesto HLS (ondemandHls o hlsManifestUrl)
         val hlsUrl = rawJson.optString("ondemandHls").ifBlank { null }
             ?: rawJson.optString("hlsManifestUrl").ifBlank { null }
 
-        var manifestUrlToParse: String? = null
-        if (!hlsUrl.isNullOrBlank()) {
-            Log.d("OkruExtractor", "Found HLS manifest: ${hlsUrl.take(60)}...")
-            uniqueVideos.add(Pair("Auto", hlsUrl))
-            manifestUrlToParse = hlsUrl
-        }
-
-        // Si hay manifiesto HLS, descargarlo y extraer pistas individuales
-        if (manifestUrlToParse != null) {
-            parseHlsManifest(manifestUrlToParse, uniqueVideos)
-        }
-
-        // Extraer calidades MP4 progresivas desde el array "videos"
+        // 1) Calidades MP4 progresivas PRIMERO: son URLs directas verificadas y deben
+        //    ganar el dedupe por etiqueta. Si el manifiesto HLS se procesa antes, sus
+        //    pistas (mismas etiquetas: 4K, 1080p, 720p...) descartan el MP4 y la app
+        //    intenta reproducir una playlist HLS como MP4 progresivo -> HTTP 400.
         val videosArray: JSONArray? = rawJson.optJSONArray("videos")
         if (videosArray != null) {
             for (i in 0 until videosArray.length()) {
@@ -86,6 +128,17 @@ class OkruExtractor : Extractor() {
             }
         }
 
+        // 2) Manifiesto HLS: calidad "Auto" (adaptativa) y pistas individuales
+        if (!hlsUrl.isNullOrBlank()) {
+            Log.d("OkruExtractor", "Found HLS manifest: ${hlsUrl.take(60)}...")
+            if (uniqueVideos.none { it.first == "Auto" }) {
+                uniqueVideos.add(Pair("Auto", hlsUrl))
+            }
+            // Si hay manifiesto HLS, descargarlo y extraer pistas individuales
+            // (solo se añaden las etiquetas que no cubre el array MP4)
+            parseHlsManifest(hlsUrl, uniqueVideos, hlsQualityUrls)
+        }
+
         if (uniqueVideos.isEmpty()) {
             throw Exception("No se encontraron videos válidos en Ok.ru")
         }
@@ -99,9 +152,10 @@ class OkruExtractor : Extractor() {
 
         // Seleccionar calidad por defecto
         // Priorizar 720p MP4 directo para balance entre calidad y rendimiento
+        // (excluyendo playlists HLS, que no son progresivas)
         // El codec selector optimizado de hardware manejará la decodificación eficientemente
-        val default = sortedVideos.find { it.first == "720p" && !it.second.contains(".m3u8", ignoreCase = true) }
-            ?: sortedVideos.find { it.first == "480p" && !it.second.contains(".m3u8", ignoreCase = true) }
+        val default = sortedVideos.find { it.first == "720p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
+            ?: sortedVideos.find { it.first == "480p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
             ?: sortedVideos.find { it.first == "Auto" }
             ?: sortedVideos.find { it.first == "720p" }
             ?: sortedVideos.find { it.first == "480p" }
@@ -112,7 +166,18 @@ class OkruExtractor : Extractor() {
         // SIEMPRE devolver calidades manuales para Ok.ru
         // Esto permite al usuario seleccionar cualquier calidad
         val qualities = sortedVideos.map { (label, url) ->
-            Video.Quality(label = label, url = url, selected = label == default.first)
+            Video.Quality(
+                label = label,
+                url = url,
+                selected = label == default.first,
+                // Tipo MIME real de cada URL: el manifiesto "Auto" y las pistas
+                // extraídas de él son HLS aunque su URL no termine en ".m3u8"
+                mimeType = if (url == hlsUrl || hlsQualityUrls.contains(url)) {
+                    MimeTypes.APPLICATION_M3U8
+                } else {
+                    MimeTypes.VIDEO_MP4
+                }
+            )
         }
 
         // Extraer subtítulos
@@ -122,6 +187,8 @@ class OkruExtractor : Extractor() {
         // Determinar MIME type de la URL por defecto
         val mimeType = when {
             default.first == "Auto" ||
+            default.second == hlsUrl ||
+            hlsQualityUrls.contains(default.second) ||
             default.second.contains(".m3u8", ignoreCase = true) ||
             default.second.contains("hls", ignoreCase = true) ||
             default.second.contains("ondemandhls", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
@@ -160,9 +227,29 @@ class OkruExtractor : Extractor() {
                 Log.d("OkruExtractor", "Trying API for videoId=$videoId")
                 val client = OkHttpClient.Builder()
                     .followRedirects(true)
-                    .connectTimeout(30, TimeUnit.SECONDS)
-                    .readTimeout(60, TimeUnit.SECONDS)
+                    .followSslRedirects(true)
+                    .connectTimeout(45, TimeUnit.SECONDS)
+                    .readTimeout(90, TimeUnit.SECONDS)
                     .writeTimeout(30, TimeUnit.SECONDS)
+                    .addInterceptor(retryInterceptor)
+                    .addInterceptor { chain ->
+                        chain.proceed(
+                            chain.request().newBuilder()
+                                .header("User-Agent", userAgent)
+                                .header("Accept", "application/json, text/plain, */*")
+                                .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                                // No fijar Accept-Encoding: si lo anunciamos nosotros,
+                                // OkHttp NO descomprime la respuesta (y el CDN de ok.ru
+                                // responde brotli, que OkHttp no soporta) -> cuerpo binario
+                                .header("Connection", "keep-alive")
+                                .header("Referer", "https://ok.ru/")
+                                .header("Origin", "https://ok.ru")
+                                .header("X-Requested-With", "XMLHttpRequest")
+                                .header("Cache-Control", "no-cache")
+                                .header("Pragma", "no-cache")
+                                .build()
+                        )
+                    }
                     .build()
                 val body = okhttp3.FormBody.Builder()
                     .add("mid", videoId)
@@ -170,8 +257,6 @@ class OkruExtractor : Extractor() {
                 val request = okhttp3.Request.Builder()
                     .url("https://ok.ru/dk?cmd=videoPlayerMetadata")
                     .post(body)
-                    .header("User-Agent", userAgent)
-                    .header("X-Requested-With", "XMLHttpRequest")
                     .build()
 
                 val responseText = client.newCall(request).execute().use { response ->
@@ -209,14 +294,18 @@ class OkruExtractor : Extractor() {
                 Log.w("OkruExtractor", "API fetch failed: ${e.message}")
                 // Si es un error de conexión, lanzar excepción más descriptiva
                 if (e is java.net.SocketTimeoutException) {
-                    throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado. Intenta de nuevo.")
+                    Log.e("OkruExtractor", "Connection timeout during API fetch")
+                    throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado. Intenta de nuevo o verifica tu conexión a internet.")
                 }
                 if (e is java.net.UnknownHostException) {
+                    Log.e("OkruExtractor", "Unknown host during API fetch")
                     throw Exception("Error de conexión con el servidor de Ok.ru: no se puede resolver el nombre del servidor. Verifica tu conexión a internet.")
                 }
                 if (e is java.net.ConnectException) {
-                    throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible.")
+                    Log.e("OkruExtractor", "Connection refused during API fetch")
+                    throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible o bloqueando el acceso.")
                 }
+                Log.w("OkruExtractor", "API error fallback to HTML: ${e.javaClass.simpleName} - ${e.message}")
                 null
             }
         }
@@ -229,6 +318,7 @@ class OkruExtractor : Extractor() {
     private suspend fun fetchMetadataHtml(link: String): JSONObject {
         try {
             val desktopLink = link.replace("m.ok.ru", "ok.ru")
+            Log.d("OkruExtractor", "Fetching HTML from: $desktopLink")
             val document = service.get(desktopLink)
             val html = document.html()
 
@@ -276,15 +366,19 @@ class OkruExtractor : Extractor() {
         } catch (e: Exception) {
             // Manejar errores de conexión específicos
             if (e is java.net.SocketTimeoutException) {
-                throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado. Intenta de nuevo.")
+                Log.e("OkruExtractor", "Connection timeout during HTML fetch")
+                throw Exception("Error de conexión con el servidor de Ok.ru: tiempo de espera agotado al intentar descargar la página. El servidor podría estar saturado. Intenta de nuevo en unos minutos.")
             }
             if (e is java.net.UnknownHostException) {
-                throw Exception("Error de conexión con el servidor de Ok.ru: no se puede resolver el nombre del servidor. Verifica tu conexión a internet.")
+                Log.e("OkruExtractor", "Unknown host during HTML fetch")
+                throw Exception("Error de conexión con el servidor de Ok.ru: no se puede resolver el nombre del servidor. Verifica tu conexión a internet o si el dominio ok.ru está accesible.")
             }
             if (e is java.net.ConnectException) {
-                throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible.")
+                Log.e("OkruExtractor", "Connection refused during HTML fetch")
+                throw Exception("Error de conexión con el servidor de Ok.ru: no se pudo establecer la conexión. El servidor podría estar temporalmente indisponible, bloqueando el acceso, o tu conexión podría estar restringida.")
             }
-            throw e
+            Log.e("OkruExtractor", "HTML fetch error: ${e.javaClass.simpleName} - ${e.message}")
+            throw Exception("Error al conectar con Ok.ru: ${e.message}")
         }
     }
 
@@ -304,29 +398,43 @@ class OkruExtractor : Extractor() {
 
     /**
      * Descarga un manifiesto HLS maestro y extrae las pistas de calidad individuales,
-     * añadiéndolas a [uniqueVideos] si no existen ya.
+     * añadiéndolas a [uniqueVideos] si no existen ya. Las URLs añadidas se registran
+     * en [hlsQualityUrls] para que el resto del extractor sepa que son HLS.
      */
     private suspend fun parseHlsManifest(
         manifestUrl: String,
-        uniqueVideos: MutableList<Pair<String, String>>
+        uniqueVideos: MutableList<Pair<String, String>>,
+        hlsQualityUrls: MutableSet<String>
     ) = withContext(Dispatchers.IO) {
         try {
             val client = OkHttpClient.Builder()
                 .followRedirects(true)
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
+                .followSslRedirects(true)
+                .connectTimeout(45, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .addInterceptor(retryInterceptor)
+                .addInterceptor { chain ->
+                    chain.proceed(
+                        chain.request().newBuilder()
+                            .header("User-Agent", userAgent)
+                            .header("Accept", "*/*")
+                            .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                            .header("Connection", "keep-alive")
+                            .header("Referer", "https://ok.ru/")
+                            .header("Origin", "https://ok.ru")
+                            .build()
+                    )
+                }
                 .build()
             val request = okhttp3.Request.Builder()
                 .url(manifestUrl)
-                .header("User-Agent", userAgent)
                 .build()
 
             val body = client.newCall(request).execute().use { r ->
                 if (r.isSuccessful) r.body?.string() else null
             } ?: return@withContext
 
-            val basePath = manifestUrl.substring(0, manifestUrl.lastIndexOf('/') + 1)
             val lines = body.lines()
 
             for (i in lines.indices) {
@@ -348,9 +456,10 @@ class OkruExtractor : Extractor() {
 
                 val trackPath = lines.getOrNull(i + 1)?.trim()
                 if (label.isNotBlank() && !trackPath.isNullOrBlank() && !trackPath.startsWith("#")) {
-                    val fullUrl = if (trackPath.startsWith("http")) trackPath else basePath + trackPath
+                    val fullUrl = resolveTrackUrl(manifestUrl, trackPath)
                     if (uniqueVideos.none { it.first == label }) {
                         uniqueVideos.add(Pair(label, fullUrl))
+                        hlsQualityUrls.add(fullUrl)
                         Log.d("OkruExtractor", "HLS track: $label -> ${fullUrl.take(50)}...")
                     }
                 }
@@ -359,6 +468,25 @@ class OkruExtractor : Extractor() {
             Log.e("OkruExtractor", "Error parsing HLS manifest: ${e.message}")
             // No lanzar excepción, es solo un warning - continuar con las calidades MP4
         }
+    }
+
+    /**
+     * Resuelve la ruta de una pista del manifiesto HLS contra la URL del manifiesto.
+     *
+     * Las pistas de ok.ru son rutas absolutas ("/expires/.../video/"); concatenarlas
+     * con la base produce una doble barra ("https://host//expires/...") que el CDN de
+     * Ok.ru rechaza con HTTP 400. Hay que reconstruirlas sobre el origen del manifiesto.
+     */
+    private fun resolveTrackUrl(manifestUrl: String, trackPath: String): String {
+        if (trackPath.startsWith("http")) return trackPath
+        if (trackPath.startsWith("/")) {
+            val scheme = manifestUrl.substringBefore("://", "https")
+            val host = manifestUrl.substringAfter("://").substringBefore("/")
+            return "$scheme://$host$trackPath"
+        }
+        val pathPart = manifestUrl.substringBefore("?")
+        val basePath = pathPart.substring(0, pathPart.lastIndexOf('/') + 1)
+        return basePath + trackPath
     }
 
     /**
@@ -479,9 +607,11 @@ class OkruExtractor : Extractor() {
             fun build(baseUrl: String): Service {
                 val client = OkHttpClient.Builder()
                     .followRedirects(true)
-                    .connectTimeout(30, TimeUnit.SECONDS)
-                    .readTimeout(60, TimeUnit.SECONDS)
+                    .followSslRedirects(true)
+                    .connectTimeout(45, TimeUnit.SECONDS)
+                    .readTimeout(90, TimeUnit.SECONDS)
                     .writeTimeout(30, TimeUnit.SECONDS)
+                    .addInterceptor(retryInterceptor)
                     .addInterceptor { chain ->
                         chain.proceed(
                             chain.request().newBuilder()
@@ -489,6 +619,11 @@ class OkruExtractor : Extractor() {
                                     "User-Agent",
                                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                                 )
+                                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
+                                .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                                .header("Connection", "keep-alive")
+                                .header("Upgrade-Insecure-Requests", "1")
+                                .header("Cache-Control", "max-age=0")
                                 .build()
                         )
                     }
