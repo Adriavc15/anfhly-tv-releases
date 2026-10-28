@@ -3,6 +3,7 @@ package com.anfhly.streaming.extractors
 import android.util.Log
 import androidx.media3.common.MimeTypes
 import com.anfhly.streaming.utils.JsoupConverterFactory
+import com.anfhly.streaming.utils.DeviceCapabilityDetector
 import com.anfhly.streaming.data.model.Video
 import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
@@ -77,6 +78,15 @@ class OkruExtractor : Extractor() {
         val startTime = System.currentTimeMillis()
         Log.d("OkruExtractor", "Starting extraction for: $link")
 
+        // Detectar capacidades del dispositivo
+        val deviceCaps = context?.let { DeviceCapabilityDetector.detectCapabilities(it) }
+        if (deviceCaps != null) {
+            Log.d("OkruExtractor", "Device capabilities: max ${deviceCaps.maxRecommendedHeight}p, ${deviceCaps.totalRamMB}MB RAM")
+            Log.d("OkruExtractor", "Reason: ${deviceCaps.reason}")
+        } else {
+            Log.w("OkruExtractor", "Context not available, cannot detect device capabilities")
+        }
+
         // Extraer ID numérico del video desde la URL
         val videoId = Regex("(?:video|videoembed|movie)/(\\d+)").find(link)?.groupValues?.get(1)
             ?: Regex("(\\d{10,})").find(link)?.groupValues?.get(1)
@@ -143,25 +153,55 @@ class OkruExtractor : Extractor() {
             throw Exception("No se encontraron videos válidos en Ok.ru")
         }
 
+        // Filtrar calidades según las capacidades del dispositivo
+        val filteredVideos = if (deviceCaps != null) {
+            uniqueVideos.filter { (label, _) ->
+                val height = DeviceCapabilityDetector.qualityLabelToHeight(label)
+                // Auto siempre permitido (HLS adaptativo)
+                // Filtrar calidades que excedan las capacidades del dispositivo
+                if (height == 0) {
+                    true // Auto
+                } else if (height > deviceCaps.maxRecommendedHeight) {
+                    Log.d("OkruExtractor", "Filtering out $label (${height}p) - exceeds device max ${deviceCaps.maxRecommendedHeight}p")
+                    false
+                } else {
+                    true
+                }
+            }
+        } else {
+            uniqueVideos
+        }
+
+        val finalVideos = if (filteredVideos.isEmpty()) {
+            Log.w("OkruExtractor", "All qualities filtered out, using original list")
+            uniqueVideos
+        } else {
+            filteredVideos
+        }
+
         // Ordenar calidades de mejor a peor (Auto primero para HLS adaptativo)
         val qualityOrder = listOf("Auto", "4K", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p")
-        val sortedVideos = uniqueVideos.distinctBy { it.first }
+        val sortedVideos = finalVideos.distinctBy { it.first }
             .sortedBy { qualityOrder.indexOf(it.first).let { idx -> if (idx >= 0) idx else Int.MAX_VALUE } }
 
-        Log.d("OkruExtractor", "Qualities: ${sortedVideos.map { it.first }}")
+        Log.d("OkruExtractor", "Available qualities: ${sortedVideos.map { it.first }}")
 
-        // Seleccionar calidad por defecto
-        // Priorizar 720p MP4 directo para balance entre calidad y rendimiento
-        // (excluyendo playlists HLS, que no son progresivas)
-        // El codec selector optimizado de hardware manejará la decodificación eficientemente
-        val default = sortedVideos.find { it.first == "720p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
-            ?: sortedVideos.find { it.first == "480p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
-            ?: sortedVideos.find { it.first == "Auto" }
-            ?: sortedVideos.find { it.first == "720p" }
-            ?: sortedVideos.find { it.first == "480p" }
-            ?: sortedVideos.find { it.first == "360p" }
-            ?: sortedVideos.find { it.first == "1080p" }
-            ?: sortedVideos.first()
+        // Seleccionar calidad por defecto basada en las capacidades del dispositivo
+        val default = if (deviceCaps != null) {
+            selectBestQualityForDevice(sortedVideos, deviceCaps, hlsQualityUrls)
+        } else {
+            // Sin información del dispositivo, usar lógica anterior
+            sortedVideos.find { it.first == "720p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
+                ?: sortedVideos.find { it.first == "480p" && !it.second.contains(".m3u8", ignoreCase = true) && !hlsQualityUrls.contains(it.second) }
+                ?: sortedVideos.find { it.first == "Auto" }
+                ?: sortedVideos.find { it.first == "720p" }
+                ?: sortedVideos.find { it.first == "480p" }
+                ?: sortedVideos.find { it.first == "360p" }
+                ?: sortedVideos.find { it.first == "1080p" }
+                ?: sortedVideos.first()
+        }
+        
+        Log.d("OkruExtractor", "Default quality selected: ${default.first}")
 
         // SIEMPRE devolver calidades manuales para Ok.ru
         // Esto permite al usuario seleccionar cualquier calidad
@@ -596,6 +636,65 @@ class OkruExtractor : Extractor() {
         bps <= 8_000_000   -> "1080p"
         bps <= 15_000_000  -> "1440p"
         else               -> "4K"
+    }
+
+    /**
+     * Selecciona la mejor calidad de video para el dispositivo actual.
+     * 
+     * Prioriza calidades que el dispositivo puede reproducir fluidamente,
+     * evitando reproducción frame-por-frame en dispositivos limitados.
+     */
+    private fun selectBestQualityForDevice(
+        qualities: List<Pair<String, String>>,
+        deviceCaps: DeviceCapabilityDetector.DeviceCapabilities,
+        hlsQualityUrls: Set<String>
+    ): Pair<String, String> {
+        Log.d("OkruExtractor", "Selecting best quality for device with max ${deviceCaps.maxRecommendedHeight}p")
+        
+        // Estrategia: Preferir MP4 progresivo en la mejor calidad soportada por el dispositivo
+        // 1. Buscar MP4 directo en la resolución máxima recomendada
+        // 2. Buscar MP4 directo en la resolución inmediatamente inferior
+        // 3. Buscar HLS "Auto" adaptativo si está disponible
+        // 4. Buscar cualquier calidad en el rango soportado
+        
+        val maxHeight = deviceCaps.maxRecommendedHeight
+        
+        // Orden de preferencia de calidades según máximo del dispositivo
+        val preferredOrder = when {
+            maxHeight >= 2160 -> listOf("4K", "1440p", "1080p", "Auto", "720p", "480p")
+            maxHeight >= 1440 -> listOf("1440p", "1080p", "Auto", "720p", "480p", "360p")
+            maxHeight >= 1080 -> listOf("1080p", "720p", "Auto", "480p", "360p")
+            maxHeight >= 720  -> listOf("720p", "480p", "Auto", "360p", "240p")
+            maxHeight >= 480  -> listOf("480p", "360p", "Auto", "240p")
+            else              -> listOf("360p", "240p", "Auto", "144p")
+        }
+        
+        Log.d("OkruExtractor", "Preferred quality order: $preferredOrder")
+        
+        // Intentar encontrar calidades en orden de preferencia, priorizando MP4 directo
+        for (qualityLabel in preferredOrder) {
+            // Primero buscar MP4 directo (no HLS)
+            val mp4Quality = qualities.find { (label, url) ->
+                label == qualityLabel && 
+                !url.contains(".m3u8", ignoreCase = true) && 
+                !hlsQualityUrls.contains(url)
+            }
+            if (mp4Quality != null) {
+                Log.d("OkruExtractor", "Selected MP4 quality: ${mp4Quality.first}")
+                return mp4Quality
+            }
+            
+            // Si es "Auto" o no hay MP4, buscar HLS
+            val hlsQuality = qualities.find { it.first == qualityLabel }
+            if (hlsQuality != null) {
+                Log.d("OkruExtractor", "Selected HLS quality: ${hlsQuality.first}")
+                return hlsQuality
+            }
+        }
+        
+        // Fallback: primera calidad disponible
+        Log.w("OkruExtractor", "No quality matched preferences, using first available")
+        return qualities.first()
     }
 
     // ────────────────────────────────────────────────────────────────────────────

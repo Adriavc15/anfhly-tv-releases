@@ -9,11 +9,15 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import com.anfhly.streaming.utils.ImageLoaderFactory
+import com.anfhly.streaming.extractors.Extractor
 
 class AnfhlyApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        
+        // Initialize Extractor context for device capability detection
+        Extractor.initializeContext(this)
         
         // Initialize Firebase
         FirebaseApp.initializeApp(this)

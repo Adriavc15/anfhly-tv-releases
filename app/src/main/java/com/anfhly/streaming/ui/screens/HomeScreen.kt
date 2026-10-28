@@ -462,9 +462,23 @@ fun ContentRowGamingStyle(
     isChannel: Boolean = false,
     isCategoryCard: Boolean = false,
     isTrending: Boolean = false,
-    firstCardFocusRequester: FocusRequester? = null
+    firstCardFocusRequester: FocusRequester? = null,
+    focusedColumnIndex: Int = 0, // Índice de columna a enfocar
+    onColumnIndexChanged: (Int) -> Unit = {} // Callback para actualizar el índice
 ) {
     val listState = rememberTvLazyListState()
+    val scope = rememberCoroutineScope()
+    
+    // Cuando esta fila obtiene el foco, scrollear y enfocar la columna recordada
+    LaunchedEffect(isFocused) {
+        if (isFocused && focusedColumnIndex > 0 && focusedColumnIndex < items.size) {
+            scope.launch {
+                try {
+                    listState.scrollToItem(focusedColumnIndex)
+                } catch (_: Exception) {}
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -523,12 +537,26 @@ fun ContentRowGamingStyle(
                 }
         ) {
             itemsIndexed(items, key = { index, item -> item.id ?: index }) { index, item ->
+                val cardFocusRequester = remember { FocusRequester() }
+                val shouldAutoFocus = isFocused && index == focusedColumnIndex
+                
+                // Auto-enfocar esta tarjeta si es la columna recordada
+                LaunchedEffect(shouldAutoFocus) {
+                    if (shouldAutoFocus && index > 0) {
+                        delay(50)
+                        try {
+                            cardFocusRequester.requestFocus()
+                        } catch (_: Exception) {}
+                    }
+                }
+                
                 GamingContentCard(
                     content = item,
                     onClick = { onContentSelected(item) },
                     onFocusChange = { isCardFocused ->
                         if (isCardFocused) {
                             onContentFocused(item)
+                            onColumnIndexChanged(index) // Actualizar índice cuando esta tarjeta se enfoca
                         }
                     },
                     itemIndex = index,
@@ -536,7 +564,7 @@ fun ContentRowGamingStyle(
                     isChannel = isChannel,
                     isCategoryCard = isCategoryCard,
                     isTrending = isTrending,
-                    cardFocusRequester = if (index == 0) firstCardFocusRequester else null
+                    cardFocusRequester = if (index == 0) firstCardFocusRequester else cardFocusRequester
                 )
             }
         }
@@ -671,25 +699,6 @@ fun ContinueWatchingCard(
                     )
             )
 
-            // Icono play en el centro
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .align(Alignment.Center)
-                    .background(
-                        color = if (isFocused) Color(0xFFE50914) else Color.Black.copy(alpha = 0.6f),
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-
             // Textos en el pie
             Column(
                 modifier = Modifier
@@ -761,11 +770,25 @@ fun ContinueWatchingRow(
     onContentFocused: (Content?) -> Unit = {},
     firstCardFocusRequester: FocusRequester? = null,
     onNavigateUp: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusedColumnIndex: Int = 0,
+    onColumnIndexChanged: (Int) -> Unit = {}
 ) {
     if (items.isEmpty()) return
     val listState = rememberTvLazyListState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Scrollear a la columna recordada cuando la fila obtiene foco
+    LaunchedEffect(items.isNotEmpty(), focusedColumnIndex) {
+        if (items.isNotEmpty() && focusedColumnIndex > 0 && focusedColumnIndex < items.size) {
+            scope.launch {
+                try {
+                    listState.scrollToItem(focusedColumnIndex)
+                } catch (_: Exception) {}
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -801,6 +824,7 @@ fun ContinueWatchingRow(
                 }
         ) {
             itemsIndexed(items, key = { _, item -> "${item.contentType}_${item.contentId}_${item.seasonNumber}_${item.episodeNumber}" }) { index, item ->
+                val cardFocusRequester = remember { FocusRequester() }
                 // Completar URLs de imágenes si faltan (para datos guardados antes de la actualización)
                 val enhancedProgress = if (item.posterUrl.isNullOrBlank() || item.backdropUrl.isNullOrBlank()) {
                     if (item.contentType == "movie") {
@@ -858,6 +882,7 @@ fun ContinueWatchingRow(
                     },
                     onFocusChange = { isFocused ->
                         if (isFocused) {
+                            onColumnIndexChanged(index)
                             val content = if (item.contentType == "movie") {
                                 allMovies.find { it.id == item.contentId }
                             } else {
@@ -866,7 +891,7 @@ fun ContinueWatchingRow(
                             onContentFocused(content)
                         }
                     },
-                    cardFocusRequester = if (index == 0) firstCardFocusRequester else null
+                    cardFocusRequester = if (index == 0) firstCardFocusRequester else cardFocusRequester
                 )
             }
         }
@@ -2371,6 +2396,7 @@ fun HomeScreen(
     val uiStyle = remember { mutableStateOf(com.anfhly.streaming.utils.UserPreferences.getUiStyle(context)) }
 
     var focusedRowIndex by remember { mutableStateOf(-1) }
+    var focusedColumnIndex by remember { mutableStateOf(0) } // Trackear columna enfocada
     var focusedCardContent by remember { mutableStateOf<Content?>(null) }
     var headerHasFocus by remember { mutableStateOf(false) }
     var heroHasFocus by remember { mutableStateOf(false) }
@@ -2419,6 +2445,7 @@ fun HomeScreen(
         viewModel.setHeaderIndex(0)
         focusedCardContent = null
         heroHasFocus = false
+        focusedColumnIndex = 0 // Reiniciar columna al cambiar de pestaña
         // Usar scrollTo en lugar de animateScrollTo para mejor rendimiento
         verticalScrollState.scrollTo(0)
         try {
@@ -3108,6 +3135,8 @@ fun HomeScreen(
                                                 focusedCardContent = content
                                             },
                                             firstCardFocusRequester = firstCardFocusRequester,
+                                            focusedColumnIndex = focusedColumnIndex,
+                                            onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                             onNavigateUp = {
                                                 if (showStreamingPlatforms) {
                                                     focusStreamingPlatforms()
@@ -3158,6 +3187,8 @@ fun HomeScreen(
                                         useBackdrop = category.title.contains("Tendencia", ignoreCase = true) || category.title.contains("Top 10", ignoreCase = true),
                                         isTrending = category.title.contains("Tendencia", ignoreCase = true) || category.title.contains("Top 10", ignoreCase = true),
                                         firstCardFocusRequester = if (isFirstRow) firstCardFocusRequester else null,
+                                        focusedColumnIndex = focusedColumnIndex,
+                                        onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                         modifier = Modifier
                                             .alpha(cardsAlpha)
                                             .onFocusChanged {
@@ -3205,6 +3236,8 @@ fun HomeScreen(
                                             },
                                             showTitle = false,
                                             firstCardFocusRequester = firstCardFocusRequester,
+                                            focusedColumnIndex = focusedColumnIndex,
+                                            onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                             modifier = Modifier
                                                 .alpha(cardsAlpha)
                                                 .onFocusChanged {
@@ -3248,6 +3281,8 @@ fun HomeScreen(
                                         useBackdrop = true,
                                         isCategoryCard = true,
                                         firstCardFocusRequester = if (isFirstRow) firstCardFocusRequester else null,
+                                        focusedColumnIndex = focusedColumnIndex,
+                                        onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                         modifier = Modifier
                                             .alpha(cardsAlpha)
                                             .onFocusChanged {
@@ -3289,6 +3324,8 @@ fun HomeScreen(
                                         useBackdrop = true,
                                         isCategoryCard = true,
                                         firstCardFocusRequester = if (adjustedIndex == 0) firstCardFocusRequester else null,
+                                        focusedColumnIndex = focusedColumnIndex,
+                                        onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                         modifier = Modifier
                                             .alpha(cardsAlpha)
                                             .onFocusChanged {
@@ -3335,6 +3372,8 @@ fun HomeScreen(
                                             },
                                             showTitle = false,
                                             firstCardFocusRequester = firstCardFocusRequester,
+                                            focusedColumnIndex = focusedColumnIndex,
+                                            onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                             modifier = Modifier
                                                 .alpha(cardsAlpha)
                                                 .onFocusChanged {
@@ -3454,6 +3493,8 @@ fun HomeScreen(
                                             },
                                             showTitle = false,
                                             firstCardFocusRequester = firstCardFocusRequester,
+                                            focusedColumnIndex = focusedColumnIndex,
+                                            onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                             modifier = Modifier
                                                 .alpha(cardsAlpha)
                                                 .onFocusChanged {
@@ -3534,6 +3575,8 @@ fun HomeScreen(
                                             useBackdrop = true,
                                              isChannel = true,
                                             firstCardFocusRequester = if (isFirstRow) firstCardFocusRequester else null,
+                                            focusedColumnIndex = focusedColumnIndex,
+                                            onColumnIndexChanged = { newIndex -> focusedColumnIndex = newIndex },
                                             modifier = Modifier
                                                 .alpha(cardsAlpha)
                                                 .onFocusChanged {
