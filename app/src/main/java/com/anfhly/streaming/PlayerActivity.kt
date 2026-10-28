@@ -168,8 +168,10 @@ class PlayerActivity : AppCompatActivity() {
                 Log.d("PlayerActivity", "onCues(cueGroup) called, cue count: ${cueGroup.cues.size}")
                 customSubtitleView?.setCues(cueGroup.cues)
                 
-                // Mostrar customSubtitleView si hay cues activos
-                customSubtitleView?.visibility = if (cueGroup.cues.isNotEmpty()) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                // Mostrar customSubtitleView si hay cues activos o si los subtítulos están activados
+                val newVisibility = if (cueGroup.cues.isNotEmpty()) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                customSubtitleView?.visibility = newVisibility
+                Log.d("PlayerActivity", "customSubtitleView visibility changed to: ${if (newVisibility == android.view.View.VISIBLE) "VISIBLE" else "INVISIBLE"}")
             }
             
             override fun onCues(cues: List<androidx.media3.common.text.Cue>) {
@@ -184,8 +186,18 @@ class PlayerActivity : AppCompatActivity() {
         // Mantener el SubtitleView interno de PlayerView permanentemente oculto
         playerView?.subtitleView?.visibility = android.view.View.GONE
         
-        // Inicializar visibilidad
-        customSubtitleView?.visibility = android.view.View.INVISIBLE
+        // Inicializar visibilidad - VISIBLE si hay subtítulos activos, para que estén listos desde el inicio
+        val initialVisibility = if (subtitlesEnabled || activeManualSubtitle != null) android.view.View.VISIBLE else android.view.View.INVISIBLE
+        customSubtitleView?.visibility = initialVisibility
+        
+        // Forzar que el customSubtitleView esté siempre al frente
+        customSubtitleView?.post {
+            customSubtitleView?.bringToFront()
+            customSubtitleView?.parent?.requestLayout()
+            Log.d("PlayerActivity", "customSubtitleView brought to front in post()")
+        }
+        
+        Log.d("PlayerActivity", "bindCustomSubtitleView: Initial visibility set to ${if (initialVisibility == android.view.View.VISIBLE) "VISIBLE" else "INVISIBLE"} (subtitlesEnabled=$subtitlesEnabled, hasManualSub=${activeManualSubtitle != null})")
     }
 
     // Navegación entre episodios
@@ -595,20 +607,24 @@ class PlayerActivity : AppCompatActivity() {
         
         customSubtitleView = findViewById(R.id.custom_subtitle_view)
         customSubtitleView?.apply {
-            bringToFront()
             setViewType(androidx.media3.ui.SubtitleView.VIEW_TYPE_CANVAS)
-            setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24f)
+            setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
+            // No usar setBottomPaddingFraction, dejar que el layout controle la posición
             val style = androidx.media3.ui.CaptionStyleCompat(
                 android.graphics.Color.WHITE,
-                android.graphics.Color.parseColor("#99000000"), // Fondo negro translúcido (60% opacidad)
+                android.graphics.Color.parseColor("#CC000000"), // Fondo negro más opaco (80% opacidad)
                 android.graphics.Color.TRANSPARENT,
-                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE,
-                android.graphics.Color.TRANSPARENT,
+                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                android.graphics.Color.BLACK,
                 null
             )
             setStyle(style)
-            // Esconder customSubtitleView por defecto - usar interno para subtítulos embebidos
-            visibility = android.view.View.GONE
+            // Iniciar como INVISIBLE (no GONE) para que pueda recibir eventos de cue
+            // Se hará VISIBLE automáticamente cuando lleguen los cues de subtítulos
+            visibility = android.view.View.INVISIBLE
+            // Forzar que esté en el frente después de configurar todo
+            bringToFront()
+            Log.d("PlayerActivity", "customSubtitleView configured with elevation and brought to front")
         }
         
         // Hide controller initially

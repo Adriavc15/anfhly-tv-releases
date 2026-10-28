@@ -17,14 +17,17 @@
         app:resize_mode="fit"
         app:show_buffering="always"
         app:show_timeout="3000"
-        app:surface_type="surface_view" />
+        app:surface_type="texture_view" />
 
     <androidx.media3.ui.SubtitleView
         android:id="@+id/custom_subtitle_view"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
         android:layout_marginBottom="24dp"
-        android:elevation="4dp" />
+        android:paddingStart="48dp"
+        android:paddingEnd="48dp"
+        android:paddingBottom="8dp" />
 
     <LinearLayout
         android:id="@+id/ll_brightness"
