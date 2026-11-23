@@ -17,7 +17,7 @@
         app:resize_mode="fit"
         app:show_buffering="always"
         app:show_timeout="3000"
-        app:surface_type="texture_view" />
+        app:surface_type="surface_view" />
 
     <androidx.media3.ui.SubtitleView
         android:id="@+id/custom_subtitle_view"

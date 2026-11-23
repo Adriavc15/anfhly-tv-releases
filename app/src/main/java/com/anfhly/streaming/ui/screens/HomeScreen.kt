@@ -43,7 +43,6 @@ import androidx.compose.ui.focus.*
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
@@ -268,7 +267,7 @@ fun GamingContentCard(
         label = "cardAlpha"
     )
 
-    // Card con efecto glow blanco al enfocar
+    // Card con efecto focus
     var isFocused by remember { mutableStateOf(false) }
     val defaultFocusRequester = remember { FocusRequester() }
     val focusRequester = cardFocusRequester ?: defaultFocusRequester
@@ -287,13 +286,6 @@ fun GamingContentCard(
     LaunchedEffect(isFocused) {
         onFocusChange(isFocused)
     }
-    
-    // Animación de padding: cuando tiene foco, el padding se reduce y la card "crece"
-    val animatedPadding by animateDpAsState(
-        targetValue = if (isFocused) 0.dp else 6.dp,
-        animationSpec = tween(200),
-        label = "cardPadding"
-    )
 
     Surface(
         onClick = onClick,
@@ -309,7 +301,7 @@ fun GamingContentCard(
                 }
             },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             focusedContainerColor = Color.Transparent
@@ -318,7 +310,7 @@ fun GamingContentCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(animatedPadding)
+                .padding(4.dp)
                 .clip(RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
@@ -331,35 +323,14 @@ fun GamingContentCard(
                 content.posterUrl
             }
 
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = coil.request.ImageRequest.Builder(LocalContext.current)
                     .data(cardImage)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build(),
                 contentDescription = content.title,
-                loading = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF2A2A3A))
-                    )
-                },
-                error = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF1A1A2A)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "❌",
-                            fontSize = 24.sp,
-                            color = Color.White.copy(alpha = 0.5f)
-                        )
-                    }
-                },
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(12.dp)),
@@ -380,29 +351,14 @@ fun GamingContentCard(
 
             if (isChannel || isCategoryCard || useBackdrop) {
                 if (!content.logoUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
+                    AsyncImage(
                         model = coil.request.ImageRequest.Builder(LocalContext.current)
                             .data(content.logoUrl)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build(),
                         contentDescription = content.title,
-                        error = {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = content.title,
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.padding(8.dp)
-                                )
-                            }
-                        },
                         modifier = Modifier
                             .fillMaxSize(0.6f),
                         contentScale = ContentScale.Fit
@@ -599,12 +555,6 @@ fun ContinueWatchingCard(
         onFocusChange(isFocused)
     }
 
-    val animatedPadding by animateDpAsState(
-        targetValue = if (isFocused) 0.dp else 4.dp,
-        animationSpec = tween(150),
-        label = "cwPadding"
-    )
-
     Surface(
         onClick = onClick,
         modifier = modifier
@@ -617,7 +567,7 @@ fun ContinueWatchingCard(
                 detectTapGestures { onClick() }
             },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             focusedContainerColor = Color.Transparent
@@ -626,43 +576,22 @@ fun ContinueWatchingCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(animatedPadding)
+                .padding(4.dp)
                 .clip(RoundedCornerShape(12.dp))
         ) {
             // Imagen de fondo (backdrop o poster)
             val imageUrl = progress.backdropUrl ?: progress.posterUrl
             if (!imageUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = coil.request.ImageRequest.Builder(LocalContext.current)
                         .data(imageUrl)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
-                        .crossfade(true)
+                        .crossfade(false)
                         .build(),
                     contentDescription = progress.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF2A2A3A))
-                        )
-                    },
-                    error = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF1A1A2A)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "❌",
-                                fontSize = 24.sp,
-                                color = Color.White.copy(alpha = 0.5f)
-                            )
-                        }
-                    }
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Box(
@@ -1635,7 +1564,7 @@ fun CompactContentOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!logoUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(logoUrl)
                         .memoryCachePolicy(CachePolicy.ENABLED)
@@ -1643,32 +1572,6 @@ fun CompactContentOverlay(
                         .crossfade(false)
                         .build(),
                     contentDescription = content.title,
-                    loading = {
-                        Box(
-                            modifier = Modifier
-                                .width(350.dp)
-                                .height(60.dp)
-                                .background(Color.Transparent)
-                        )
-                    },
-                    error = {
-                        Box(
-                            modifier = Modifier
-                                .width(350.dp)
-                                .heightIn(max = 120.dp)
-                                .background(Color.Transparent),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = content.title,
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
                     modifier = Modifier
                         .width(350.dp)
                         .heightIn(max = 120.dp),
@@ -1994,7 +1897,7 @@ fun HeroContentInfo(
                     .width(600.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(logoImage)
                         .memoryCachePolicy(CachePolicy.ENABLED)
@@ -2002,26 +1905,6 @@ fun HeroContentInfo(
                         .crossfade(false)
                         .build(),
                     contentDescription = content.title,
-                    loading = {
-                        Box(
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    },
-                    error = {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = content.title,
-                                fontSize = 64.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit
                 )
@@ -2964,29 +2847,14 @@ fun HomeScreen(
                                 ) {
                                     // BACKDROP IMAGE inside the hero area Box
                                     if (hasBackdrop) {
-                                         SubcomposeAsyncImage(
+                                         AsyncImage(
                                              model = ImageRequest.Builder(LocalContext.current)
                                                  .data(backdropUrl)
                                                  .memoryCachePolicy(CachePolicy.ENABLED)
                                                  .diskCachePolicy(CachePolicy.ENABLED)
-                                                 .crossfade(true)
+                                                 .crossfade(false)
                                                  .build(),
                                              contentDescription = null,
-                                             loading = {
-                                                 Box(modifier = Modifier.fillMaxSize())
-                                             },
-                                             error = {
-                                                 Box(
-                                                     modifier = Modifier.fillMaxSize(),
-                                                     contentAlignment = Alignment.Center
-                                                 ) {
-                                                     Text(
-                                                         text = "❌",
-                                                         fontSize = 48.sp,
-                                                         color = Color.White.copy(alpha = 0.3f)
-                                                     )
-                                                 }
-                                             },
                                              modifier = Modifier.fillMaxSize(),
                                              contentScale = ContentScale.Crop,
                                              alpha = 1f

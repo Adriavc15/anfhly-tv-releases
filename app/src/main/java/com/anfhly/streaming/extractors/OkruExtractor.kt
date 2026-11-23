@@ -153,35 +153,10 @@ class OkruExtractor : Extractor() {
             throw Exception("No se encontraron videos válidos en Ok.ru")
         }
 
-        // Filtrar calidades según las capacidades del dispositivo
-        val filteredVideos = if (deviceCaps != null) {
-            uniqueVideos.filter { (label, _) ->
-                val height = DeviceCapabilityDetector.qualityLabelToHeight(label)
-                // Auto siempre permitido (HLS adaptativo)
-                // Filtrar calidades que excedan las capacidades del dispositivo
-                if (height == 0) {
-                    true // Auto
-                } else if (height > deviceCaps.maxRecommendedHeight) {
-                    Log.d("OkruExtractor", "Filtering out $label (${height}p) - exceeds device max ${deviceCaps.maxRecommendedHeight}p")
-                    false
-                } else {
-                    true
-                }
-            }
-        } else {
-            uniqueVideos
-        }
-
-        val finalVideos = if (filteredVideos.isEmpty()) {
-            Log.w("OkruExtractor", "All qualities filtered out, using original list")
-            uniqueVideos
-        } else {
-            filteredVideos
-        }
-
-        // Ordenar calidades de mejor a peor (Auto primero para HLS adaptativo)
+        // Mantener todas las calidades encontradas para el selector manual,
+        // ordenadas de mejor a peor (Auto primero para HLS adaptativo)
         val qualityOrder = listOf("Auto", "4K", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p")
-        val sortedVideos = finalVideos.distinctBy { it.first }
+        val sortedVideos = uniqueVideos.distinctBy { it.first }
             .sortedBy { qualityOrder.indexOf(it.first).let { idx -> if (idx >= 0) idx else Int.MAX_VALUE } }
 
         Log.d("OkruExtractor", "Available qualities: ${sortedVideos.map { it.first }}")

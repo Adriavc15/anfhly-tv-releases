@@ -1229,6 +1229,17 @@ class PlayerActivity : AppCompatActivity() {
                                     groupTokens.any { token -> l.contains(token) }
                                 }
                                 if (match != null) {
+                                    val is4kOr2k = match.label.contains("4k", ignoreCase = true) || 
+                                                   match.label.contains("2160", ignoreCase = true) || 
+                                                   match.label.contains("1440", ignoreCase = true)
+                                    val isMp4 = match.mimeType == androidx.media3.common.MimeTypes.VIDEO_MP4 ||
+                                                (!match.url.contains(".m3u8") && !match.label.contains("Auto", ignoreCase = true))
+
+                                    // Si es 4K/2K en H.264 MP4 y el hardware de la TV no soporta 4K en AVC, saltar a 1080p
+                                    if (is4kOr2k && isMp4 && !deviceCapabilities.supportsHardwareResolution(3840, 2160, listOf("video/avc"))) {
+                                        Log.w(tag, "Saltando ${match.label} porque el hardware de la TV no soporta 4K en H.264 (evita frame-por-frame)")
+                                        continue
+                                    }
                                     matchingQuality = match
                                     break
                                 }
@@ -1439,12 +1450,12 @@ class PlayerActivity : AppCompatActivity() {
         val renderersFactory = createDolbyRenderersFactory(codecSelector)
 
         // LoadControl adaptativo según RAM libre real del dispositivo en este momento
-        // Si requiere buffering extra (OK.ru, VidMoly), usar LoadControl con más buffer
+        // Si requiere buffering extra (OK.ru, VidMoly), usar LoadControl optimizado para TVs (64MB)
         val loadControl = if (requiresExtraBuffering) {
             Log.d(tag, "initializePlayerInstance: Using extra buffering LoadControl for OK.ru/slow servers")
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20000, 180000, 8000, 15000) // Buffer más grande: 20s min, 180s max (3 minutos)
-                .setTargetBufferBytes(256 * 1024 * 1024) // 256 MB de buffer (cuádruple para evitar lag)
+                .setBufferDurationsMs(15000, 60000, 3000, 6000) // 15s min, 60s max
+                .setTargetBufferBytes(64 * 1024 * 1024) // 64 MB de buffer (óptimo para TVs con 1.8GB-2GB RAM sin saturar GC)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
         } else {
@@ -1470,9 +1481,8 @@ class PlayerActivity : AppCompatActivity() {
                     .setIsGaplessSupportRequired(false)
                     .build()
             )
-            // Limitar bitrate máximo globalmente para evitar que streams agresivos causen lag
-            // Esto es especialmente importante para Ok.ru y otros servidores que pueden entregar bitrates muy altos
-            .setMaxVideoBitrate(3_000_000) // 3 Mbps máximo por defecto (equivalente a ~720p-1080p)
+            // Bitrate máximo ampliado para permitir reproducción fluida de 4K y 2K (hasta 35 Mbps)
+            .setMaxVideoBitrate(35_000_000)
             
         if (explicitVideoWidth > 0 && explicitVideoHeight > 0) {
             parametersBuilder.clearVideoSizeConstraints()
@@ -1840,8 +1850,14 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
 
-                // Hardware primero, software como fallback
-                val optimizedCodecs = sortedHardware + softwareCodecs
+                // En Android TV, priorizar decodificadores de hardware. NUNCA incluir decodificadores
+                // de software si hay hardware disponible, para evitar que videos no soportados
+                // caigan en la CPU y se reproduzcan a 3-5 fps (frame por frame).
+                val optimizedCodecs = if (hardwareCodecs.isNotEmpty()) {
+                    sortedHardware
+                } else {
+                    softwareCodecs
+                }
                 Log.d(tag, "Optimized video codec order: ${optimizedCodecs.take(3).map { it.name }}")
                 optimizedCodecs
             }
@@ -3879,46 +3895,23 @@ class PlayerActivity : AppCompatActivity() {
                 .takeIf { it >= 0 } ?: manualQualities.indexOfFirst { it.selected }
         ) { which ->
             var targetQuality = manualQualities[which]
-            val adaptiveMaxSize = deviceCapabilities.getAdaptiveMaxVideoSize()
 
-            // Protección adaptativa de hardware/RAM para calidades manuales (MP4)
-            if (adaptiveMaxSize != null) {
-                val chosenHeight = when (targetQuality.label.lowercase()) {
-                    "4k", "2160p" -> 2160
-                    "2k", "1440p" -> 1440
-                    "1080p" -> 1080
-                    "720p" -> 720
-                    "480p" -> 480
-                    "360p" -> 360
-                    else -> 0
-                }
-                if (chosenHeight > adaptiveMaxSize.second) {
-                    val altQuality = manualQualities.filter { q ->
-                        val h = when (q.label.lowercase()) {
-                            "1080p" -> 1080
-                            "720p" -> 720
-                            "480p" -> 480
-                            "360p" -> 360
-                            else -> 0
-                        }
-                        h in 1..adaptiveMaxSize.second
-                    }.maxByOrNull { q ->
-                        when (q.label.lowercase()) {
-                            "1080p" -> 1080
-                            "720p" -> 720
-                            "480p" -> 480
-                            "360p" -> 360
-                            else -> 0
-                        }
-                    }
-                    if (altQuality != null) {
-                        targetQuality = altQuality
-                        Toast.makeText(
-                            this,
-                            "Dispositivo optimizado: reproduciendo a ${targetQuality.label} para evitar lentitud y congelamiento",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+            // Si el usuario selecciona 4K o 2K en un video MP4 (H.264), comprobar si el hardware de la TV lo soporta
+            val is4kOr2k = targetQuality.label.contains("4k", ignoreCase = true) || 
+                           targetQuality.label.contains("2160", ignoreCase = true) || 
+                           targetQuality.label.contains("1440", ignoreCase = true)
+            val isMp4 = targetQuality.mimeType == androidx.media3.common.MimeTypes.VIDEO_MP4 ||
+                        (!targetQuality.url.contains(".m3u8") && !targetQuality.label.contains("Auto", ignoreCase = true))
+
+            if (is4kOr2k && isMp4 && !deviceCapabilities.supportsHardwareResolution(3840, 2160, listOf("video/avc"))) {
+                val fallback1080p = manualQualities.find { it.label.contains("1080", ignoreCase = true) }
+                if (fallback1080p != null) {
+                    targetQuality = fallback1080p
+                    Toast.makeText(
+                        this,
+                        "Tu TV no soporta 4K en H.264 por hardware. Reproduciendo en 1080p a 60 fps fluidos",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
 

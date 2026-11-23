@@ -285,7 +285,8 @@ object DeviceCapabilityDetector {
         }
         
         // 4. Límite por resolución de pantalla
-        // No tiene sentido reproducir 4K en una pantalla 1080p
+        // En Android TV la interfaz se reporta a 1080p aunque el panel físico sea 4K.
+        // Si el decodificador de hardware soporta 4K (>=2160p), permitimos 4K.
         when {
             displayHeight <= 480 -> {
                 maxHeight = minOf(maxHeight, 480)
@@ -295,9 +296,9 @@ object DeviceCapabilityDetector {
                 maxHeight = minOf(maxHeight, 720)
                 reasons.add("Pantalla ${displayHeight}p → 720p máx")
             }
-            displayHeight <= 1080 -> {
+            displayHeight <= 1080 && hardwareMaxHeight < 2160 -> {
                 maxHeight = minOf(maxHeight, 1080)
-                reasons.add("Pantalla ${displayHeight}p → 1080p máx")
+                reasons.add("Pantalla ${displayHeight}p y HW < 4K → 1080p máx")
             }
         }
         

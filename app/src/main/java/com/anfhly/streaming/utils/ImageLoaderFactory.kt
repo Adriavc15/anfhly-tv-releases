@@ -12,15 +12,17 @@ object ImageLoaderFactory {
     
     fun createImageLoader(context: Context): ImageLoader {
         return ImageLoader.Builder(context)
+            .allowRgb565(true) // Reduce consumo de memoria 50% y acelera decodificación en TV
+            .crossfade(false) // Desactivar animaciones de fade para navegación instantánea
             .memoryCache {
                 MemoryCache.Builder(context)
-                    .maxSizePercent(0.25) // 25% de la memoria disponible
+                    .maxSizePercent(0.20) // 20% de la memoria disponible
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(512L * 1024 * 1024) // 512MB
+                    .maxSizeBytes(256L * 1024 * 1024) // 256MB
                     .build()
             }
             .okHttpClient {

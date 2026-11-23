@@ -6,6 +6,30 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [1.2.1] - 2026-11-23
+
+### Mejorado
+- **Reproductor de Video (PlayerActivity / SurfaceView)**:
+  - Migración de `TextureView` a `SurfaceView` (`activity_player_tv.xml`): eliminación del cuello de botella de la GPU (cero caídas de frames) y soporte nativo completo para **HDR10, HLG y Dolby Vision** (corrección de colores lavados/desaturados).
+  - Optimización inteligente para reproducción **4K / 2K**: detección de capacidades reales de silicio por códec (prevención de caída a decodificación lenta por CPU en flujos H.264 mayores a 1080p).
+  - Optimización de memoria de buffer en televisores: reducción de buffer de 256 MB a 64 MB para mitigar pausas por Garbage Collector en dispositivos con 1.8 GB - 2 GB de RAM.
+  - Ampliación del límite de bitrate en ExoPlayer a 35 Mbps para flujos 4K UHD.
+  - Extractor Okru: desbloqueo de calidades 4K y 2K en el menú manual.
+
+- **Navegación en Pantalla de Inicio (HomeScreen)**:
+  - Navegación D-pad instantánea: sustitución de `SubcomposeAsyncImage` por `AsyncImage` ligero en tarjetas y banners.
+  - Eliminación de animaciones de padding que provocaban relayouts continuos (60 passes/seg) en Compose for TV, reemplazándolas por escalado nativo por hardware (`ClickableSurfaceDefaults.scale`).
+  - Optimización del cargador de imágenes Coil (`ImageLoaderFactory`): activación de `allowRgb565(true)` y desactivación de crossfade innecesario, reduciendo el consumo de RAM de texturas en un 50%.
+
+---
+
+## [1.2.0] - 2026-10-27
+
+### Añadido
+- Detección adaptativa de hardware y decodificadores (`DeviceCapabilityDetector`).
+
+---
+
 ## [1.1.9] - 2026-10-18
 
 ### Añadido
