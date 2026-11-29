@@ -1,6 +1,6 @@
 {
-  "versionCode": 23,
-  "versionName": "1.2.2",
+  "versionCode": 24,
+  "versionName": "1.2.3",
   "buildDate": "2026-11-29",
   "apkUrl": "https://github.com/Adriavc15/anfhly-tv-releases/releases/latest/download/Anfhly.Tv.apk",
   "changelog": "- Soporte para videos maraton/compilacion (OK.ru): reproduccion fluida de episodios con timestamps sin OutOfMemory\n- Deteccion automatica de capitulos en panel web\n- Optimizacion de HLS para reproduccion instantanea"
