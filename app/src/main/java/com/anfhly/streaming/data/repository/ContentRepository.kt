@@ -613,6 +613,15 @@ class ContentRepository {
                 // Filemoon desactivado - ya no usar como fallback
                 val finalVideoUrl = videoUrl ?: easyvidplayerUrl
                 
+                val startTimeMs = (episodeMap["startTimeMs"] as? Number)?.toLong()
+                    ?: (episodeMap["startTime"] as? Number)?.toLong()
+                    ?: (episodeMap["start_time_ms"] as? Number)?.toLong()
+                    ?: (episodeMap["start_time"] as? Number)?.toLong()
+                val endTimeMs = (episodeMap["endTimeMs"] as? Number)?.toLong()
+                    ?: (episodeMap["endTime"] as? Number)?.toLong()
+                    ?: (episodeMap["end_time_ms"] as? Number)?.toLong()
+                    ?: (episodeMap["end_time"] as? Number)?.toLong()
+
                 Episode(
                     id = episodeId,
                     seriesId = seriesId,
@@ -623,12 +632,15 @@ class ContentRepository {
                     overview = episodeMap["overview"]?.toString() ?: "",
                     stillUrl = episodeMap["still_path"]?.toString() ?: episodeMap["stillUrl"]?.toString(),
                     videoUrl = finalVideoUrl,
+                    fileUrl = finalVideoUrl,
                     filemoonUrl = filemoonUrl,
                     easyvidplayerUrl = easyvidplayerUrl,
                     runtime = (episodeMap["runtime"] as? Number)?.toInt(),
                     airDate = episodeMap["air_date"]?.toString() ?: episodeMap["airDate"]?.toString(),
                     voteAverage = (episodeMap["vote_average"] as? Number)?.toDouble()
-                        ?: (episodeMap["voteAverage"] as? Number)?.toDouble() ?: 0.0
+                        ?: (episodeMap["voteAverage"] as? Number)?.toDouble() ?: 0.0,
+                    startTimeMs = startTimeMs,
+                    endTimeMs = endTimeMs
                 )
             }
             

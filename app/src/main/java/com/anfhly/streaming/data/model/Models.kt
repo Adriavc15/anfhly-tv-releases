@@ -206,12 +206,15 @@ data class Episode(
     val overview: String = "",
     val stillUrl: String? = null,
     val videoUrl: String? = null,
+    val fileUrl: String? = null,
     val filemoonUrl: String? = null,
     val easyvidplayerUrl: String? = null,
     val luluvdoUrl: String? = null,
     val runtime: Int? = null,
     val airDate: String? = null,
-    val voteAverage: Double = 0.0
+    val voteAverage: Double = 0.0,
+    val startTimeMs: Long? = null,
+    val endTimeMs: Long? = null
 ) : JavaSerializable
 
 /**

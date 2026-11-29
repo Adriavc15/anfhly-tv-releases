@@ -51,6 +51,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -1380,6 +1381,29 @@ class PlayerActivity : AppCompatActivity() {
         }
         return videoSource
     }
+
+    private fun wrapWithClipping(source: androidx.media3.exoplayer.source.MediaSource): androidx.media3.exoplayer.source.MediaSource {
+        val ep = currentEpisode ?: return source
+        val startMs = ep.startTimeMs ?: return source
+        if (startMs < 0L) return source
+
+        val startUs = startMs * 1000L
+        val endUs = if (ep.endTimeMs != null && ep.endTimeMs > startMs) {
+            ep.endTimeMs * 1000L
+        } else {
+            C.TIME_END_OF_SOURCE
+        }
+
+        Log.d(tag, "Applying ClippingMediaSource for episode ${ep.name}: startUs=$startUs, endUs=$endUs")
+        return androidx.media3.exoplayer.source.ClippingMediaSource(
+            source,
+            startUs,
+            endUs,
+            /* enableInitialDiscontinuity = */ true,
+            /* allowDynamicClippingUpdates = */ false,
+            /* relativeToDefaultPosition = */ false
+        )
+    }
     
     private fun extractLanguageCode(label: String): String {
         val lowerLabel = label.lowercase()
@@ -1723,7 +1747,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        val mediaSource = wrapWithManualSubtitle(videoSource, dataSourceFactory)
+        val mediaSource = wrapWithClipping(wrapWithManualSubtitle(videoSource, dataSourceFactory))
 
         // Asegurar que el reproductor está inicializado (debería haberlo sido en onCreate)
         initializePlayerInstance()
@@ -2991,7 +3015,7 @@ class PlayerActivity : AppCompatActivity() {
                     val mergedSource = wrapWithManualSubtitle(MergingMediaSource(videoSource, audioSource), dataSourceFactory)
                     
                     Log.d(tag, "Setting media source and preparing")
-                    exoPlayer?.setMediaSource(mergedSource)
+                    exoPlayer?.setMediaSource(wrapWithClipping(mergedSource))
                     exoPlayer?.prepare()
                     exoPlayer?.seekTo(currentPosition)
                     
@@ -3216,7 +3240,7 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     
                     // Configurar player con soporte para subtítulos manuales activos
-                    val finalSource = wrapWithManualSubtitle(mediaSource, dataSourceFactory)
+                    val finalSource = wrapWithClipping(wrapWithManualSubtitle(mediaSource, dataSourceFactory))
                     exoPlayer?.setMediaSource(finalSource)
                     exoPlayer?.prepare()
                     exoPlayer?.seekTo(position)
