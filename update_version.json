@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "1.1.9",
+  "versionCode": 23,
+  "versionName": "1.2.2",
   "downloadUrl": "https://github.com/Adriavc15/anfhly-tv-releases/releases/latest/download/Anfhly.Tv.apk",
   "forceUpdate": false,
-  "changelog": "- Agregado extractor ByseSukior (bysesukior.com y mirrors) con descifrado AES-GCM del playback\n- Registro del extractor en Extractor.kt para detección automática de enlaces Byse"
+  "changelog": "- Soporte para videos maratón/compilación (OK.ru): detección automática de capítulos y reproducción por episodio con timestamps\n- Reproducción precisa con ClippingMediaSource: cada episodio empieza y termina en su timestamp exacto"
 }
