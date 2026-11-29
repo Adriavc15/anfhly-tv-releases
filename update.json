@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "1.2.1",
-  "buildDate": "2026-11-23",
+  "versionCode": 23,
+  "versionName": "1.2.2",
+  "buildDate": "2026-11-29",
   "apkUrl": "https://github.com/Adriavc15/anfhly-tv-releases/releases/latest/download/Anfhly.Tv.apk",
-  "changelog": "- Reproductor: Migración a SurfaceView para HDR10/Dolby Vision y 60 fps fluidos sin saturación de GPU\n- Optimización 4K: Detección inteligente de hardware para H.264 vs H.265 (HEVC)\n- Buffer: Optimización de memoria en TV (64 MB) y aumento de bitrate a 35 Mbps\n- Home: Navegación ultra fluida con control remoto (reemplazo de SubcomposeAsyncImage por AsyncImage y eliminación de relayouts)\n- Coil: Decodificación RGB_565 para ahorro del 50% de memoria RAM"
+  "changelog": "- Soporte para videos maraton/compilacion (OK.ru): reproduccion fluida de episodios con timestamps sin OutOfMemory\n- Deteccion automatica de capitulos en panel web\n- Optimizacion de HLS para reproduccion instantanea"
 }
